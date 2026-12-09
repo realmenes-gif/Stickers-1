@@ -97,7 +97,7 @@ class _SoundScreenState extends State<SoundScreen> {
   }
 
   Future<void> _pickAudio() async {
-    final f = await FilePicker.pickFile(type: FileType.custom, allowedExtensions: Media.audioExtensions);
+    final f = await FilePicker.pickFile(type: FileType.any);
     final path = f?.path;
     if (path == null) return;
     setState(() => _busy = true);

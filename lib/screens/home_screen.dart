@@ -44,21 +44,47 @@ class HomeScreen extends StatelessWidget {
     }
   }
 
+  /// Galería: fotos, GIF y videos.
   static Future<String?> _pickGallery() async {
-    final f = await FilePicker.pickFile(type: FileType.video);
+    final f = await FilePicker.pickFile(type: FileType.media);
     return f?.path;
   }
 
-  static Future<String?> _pickCamera() async {
-    final x = await ImagePicker().pickVideo(source: ImageSource.camera, maxDuration: const Duration(seconds: 30));
+  /// Cámara: pregunta si es foto o video.
+  static Future<String?> _pickCamera(BuildContext context) async {
+    final choice = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.photo_camera_outlined),
+              title: const Text('Tomar foto'),
+              onTap: () => Navigator.pop(ctx, 'foto'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.videocam_outlined),
+              title: const Text('Grabar video'),
+              onTap: () => Navigator.pop(ctx, 'video'),
+            ),
+            const SizedBox(height: 8),
+          ],
+        ),
+      ),
+    );
+    if (choice == null) return null;
+    final picker = ImagePicker();
+    final x = choice == 'foto'
+        ? await picker.pickImage(source: ImageSource.camera)
+        : await picker.pickVideo(source: ImageSource.camera, maxDuration: const Duration(seconds: 30));
     return x?.path;
   }
 
+  /// Archivo: cualquier archivo del teléfono (AVI, MKV, GIF, PNG, HEIC…). FFmpeg decide si lo puede leer.
   static Future<String?> _pickAnyFile() async {
-    final f = await FilePicker.pickFile(
-      type: FileType.custom,
-      allowedExtensions: [...Media.videoExtensions, ...Media.imageExtensions],
-    );
+    final f = await FilePicker.pickFile(type: FileType.any);
     return f?.path;
   }
 
@@ -93,9 +119,9 @@ class HomeScreen extends StatelessWidget {
                 const SizedBox(height: 14),
                 Row(
                   children: [
-                    _SourceButton(icon: Icons.video_library_outlined, label: 'Video', onTap: () => startFrom(context, _pickGallery)),
+                    _SourceButton(icon: Icons.photo_library_outlined, label: 'Galería', onTap: () => startFrom(context, _pickGallery)),
                     const SizedBox(width: 10),
-                    _SourceButton(icon: Icons.photo_camera_outlined, label: 'Cámara', onTap: () => startFrom(context, _pickCamera)),
+                    _SourceButton(icon: Icons.photo_camera_outlined, label: 'Cámara', onTap: () => startFrom(context, () => _pickCamera(context))),
                     const SizedBox(width: 10),
                     _SourceButton(icon: Icons.folder_open_outlined, label: 'Archivo', onTap: () => startFrom(context, _pickAnyFile)),
                   ],
@@ -191,7 +217,7 @@ class _CreateCard extends StatelessWidget {
                   children: [
                     Text('Crear sticker', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700, color: ink)),
                     SizedBox(height: 2),
-                    Text('Desde un video, GIF, imagen o la cámara', style: TextStyle(fontSize: 14, color: Color(0xFF2C3311))),
+                    Text('Desde una foto, GIF, video o la cámara', style: TextStyle(fontSize: 14, color: Color(0xFF2C3311))),
                   ],
                 ),
               ),

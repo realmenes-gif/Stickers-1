@@ -104,32 +104,60 @@ class Media {
     return streams.any((st) => st.getType() == 'audio');
   }
 
-  static const imageExtensions = ['png', 'jpg', 'jpeg', 'webp', 'heic', 'bmp'];
+  static const imageExtensions = ['png', 'jpg', 'jpeg', 'jfif', 'webp', 'heic', 'heif', 'avif', 'bmp', 'tif', 'tiff'];
   static const videoExtensions = ['mp4', 'mov', 'm4v', 'avi', 'mkv', 'webm', '3gp', 'flv', 'wmv', 'mpeg', 'mpg', 'ts', 'mts', 'gif'];
   static const audioExtensions = ['mp3', 'wav', 'm4a', 'aac', 'ogg', 'opus', 'flac', 'amr', 'wma', 'aiff', 'aif', 'caf', '3gp', 'mka'];
 
-  static bool isImagePath(String p) => imageExtensions.contains(p.split('.').last.toLowerCase());
+  static String _ext(String p) => p.contains('.') ? p.split('.').last.toLowerCase() : '';
+  static bool isImagePath(String p) => imageExtensions.contains(_ext(p));
 
-  /// Convierte cualquier video o GIF a un MP4 liviano que se puede previsualizar en
-  /// Android e iOS. Las imágenes se usan tal cual.
+  /// Prepara cualquier archivo para el editor:
+  /// - Fotos (PNG, JPG, HEIC, WEBP…): se pasan a PNG, conservando la transparencia.
+  /// - Videos y GIF: se pasan a un MP4 liviano que se puede previsualizar en Android e iOS.
+  /// Si la extensión no dice qué es, se prueba como video y después como imagen.
   static Future<EditSpec> prepareSource(String original) async {
     if (isImagePath(original)) {
-      return EditSpec(source: original, isImage: true, duration: 1, hasAudio: false)
-        ..start = 0
-        ..end = 1;
+      final spec = await _prepareImage(original);
+      if (spec != null) return spec;
+      throw MediaException('No se pudo leer esa imagen. Probá con otra.');
     }
+    final video = await _prepareVideo(original);
+    if (video != null) return video;
+    final image = await _prepareImage(original);
+    if (image != null) return image;
+    throw MediaException('No se pudo leer ese archivo. Probá con otro video, GIF o foto.');
+  }
+
+  static Future<EditSpec?> _prepareImage(String original) async {
+    final dir = await workDir();
+    final out = '${dir.path}/img_${randomId()}.png';
+    final ok = await _run([
+      '-y', '-i', original,
+      '-frames:v', '1',
+      '-vf', "scale='min(1024,iw)':-1,format=rgba",
+      out,
+    ]);
+    if (!ok || !await File(out).exists()) return null;
+    return EditSpec(source: out, isImage: true, duration: 1, hasAudio: false)
+      ..start = 0
+      ..end = 1;
+  }
+
+  static Future<EditSpec?> _prepareVideo(String original) async {
     final dir = await workDir();
     final out = '${dir.path}/src_${randomId()}.mp4';
     final ok = await _run([
       '-y', '-i', original,
       '-t', '180', // hasta 3 minutos del original
-      '-vf', "scale='trunc(min(720,iw)/2)*2':-2",
+      '-vf', "scale='trunc(min(720,iw)/2)*2':'trunc(ow/a/2)*2'",
       '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '23', '-pix_fmt', 'yuv420p',
       '-c:a', 'aac', '-b:a', '128k', '-ac', '2',
       out,
     ]);
-    if (!ok) throw MediaException('No se pudo leer ese video. Probá con otro archivo.');
+    if (!ok) return null;
     final duration = await probeDuration(out);
+    // Un solo cuadro (por ejemplo una foto con extensión rara): mejor tratarlo como imagen.
+    if (duration < 0.2) return null;
     final hasAudio = await probeHasAudio(out);
     final spec = EditSpec(source: out, isImage: false, duration: duration, hasAudio: hasAudio);
     spec.start = 0;
