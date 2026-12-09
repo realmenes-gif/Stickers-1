@@ -1,0 +1,297 @@
+import 'package:file_picker/file_picker.dart';
+import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
+
+import '../media.dart';
+import '../models.dart';
+import '../theme.dart';
+import '../widgets.dart';
+import 'editor_screen.dart';
+import 'pack_screen.dart';
+
+class HomeScreen extends StatelessWidget {
+  const HomeScreen({super.key});
+
+  static Future<void> startFrom(BuildContext context, Future<String?> Function() pick) async {
+    String? path;
+    try {
+      path = await pick();
+    } catch (e) {
+      if (context.mounted) showMessage(context, 'No se pudo abrir el archivo: $e');
+      return;
+    }
+    if (path == null || !context.mounted) return;
+
+    showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => const PopScope(
+        canPop: false,
+        child: AlertDialog(
+          content: Row(children: [CircularProgressIndicator(), SizedBox(width: 20), Expanded(child: Text('Preparando el archivo…'))]),
+        ),
+      ),
+    );
+    try {
+      final spec = await Media.prepareSource(path);
+      if (!context.mounted) return;
+      Navigator.of(context).pop();
+      Navigator.of(context).push(MaterialPageRoute(builder: (_) => EditorScreen(spec: spec)));
+    } catch (e) {
+      if (!context.mounted) return;
+      Navigator.of(context).pop();
+      showMessage(context, e.toString());
+    }
+  }
+
+  static Future<String?> _pickGallery() async {
+    final f = await FilePicker.pickFile(type: FileType.video);
+    return f?.path;
+  }
+
+  static Future<String?> _pickCamera() async {
+    final x = await ImagePicker().pickVideo(source: ImageSource.camera, maxDuration: const Duration(seconds: 30));
+    return x?.path;
+  }
+
+  static Future<String?> _pickAnyFile() async {
+    final f = await FilePicker.pickFile(
+      type: FileType.custom,
+      allowedExtensions: [...Media.videoExtensions, ...Media.imageExtensions],
+    );
+    return f?.path;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = SLColors.of(context);
+    return Scaffold(
+      body: SafeArea(
+        child: ListenableBuilder(
+          listenable: Library.instance,
+          builder: (context, _) {
+            final packs = Library.instance.packs;
+            return ListView(
+              padding: const EdgeInsets.fromLTRB(20, 16, 20, 32),
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text('STICKERLAB', style: TextStyle(fontSize: 13, letterSpacing: 0.6, color: c.muted)),
+                          const SizedBox(height: 4),
+                          const Text('Mis paquetes', style: TextStyle(fontSize: 30, fontWeight: FontWeight.w700, height: 1.1)),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 22),
+                _CreateCard(onTap: () => startFrom(context, _pickGallery)),
+                const SizedBox(height: 14),
+                Row(
+                  children: [
+                    _SourceButton(icon: Icons.video_library_outlined, label: 'Video', onTap: () => startFrom(context, _pickGallery)),
+                    const SizedBox(width: 10),
+                    _SourceButton(icon: Icons.photo_camera_outlined, label: 'Cámara', onTap: () => startFrom(context, _pickCamera)),
+                    const SizedBox(width: 10),
+                    _SourceButton(icon: Icons.folder_open_outlined, label: 'Archivo', onTap: () => startFrom(context, _pickAnyFile)),
+                  ],
+                ),
+                const SizedBox(height: 26),
+                Row(
+                  children: [
+                    const Expanded(child: Text('Paquetes', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700))),
+                    OutlinedButton.icon(
+                      onPressed: () => showNewPackDialog(context),
+                      icon: const Icon(Icons.add, size: 18),
+                      label: const Text('Nuevo paquete'),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                if (packs.isEmpty)
+                  SectionCard(
+                    child: Text(
+                      'Todavía no tenés paquetes. Creá tu primer sticker y te pedimos el nombre del paquete y el autor al guardarlo.',
+                      style: TextStyle(color: c.muted, height: 1.4),
+                    ),
+                  ),
+                for (final p in packs) ...[
+                  _PackCard(pack: p),
+                  const SizedBox(height: 12),
+                ],
+              ],
+            );
+          },
+        ),
+      ),
+    );
+  }
+}
+
+Future<StickerPack?> showNewPackDialog(BuildContext context) async {
+  final name = TextEditingController();
+  final author = TextEditingController(text: Library.instance.defaultAuthor);
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      title: const Text('Nuevo paquete'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          TextField(controller: name, autofocus: true, maxLength: 128, decoration: const InputDecoration(labelText: 'Nombre del paquete')),
+          const SizedBox(height: 8),
+          TextField(controller: author, maxLength: 128, decoration: const InputDecoration(labelText: 'Autor')),
+        ],
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancelar')),
+        TextButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Crear')),
+      ],
+    ),
+  );
+  if (ok != true || name.text.trim().isEmpty) return null;
+  try {
+    return await Library.instance.createPack(name.text, author.text);
+  } catch (e) {
+    if (context.mounted) showMessage(context, e.toString());
+    return null;
+  }
+}
+
+class _CreateCard extends StatelessWidget {
+  const _CreateCard({required this.onTap});
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: lime,
+      borderRadius: BorderRadius.circular(24),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(24),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 18),
+          child: Row(
+            children: [
+              Container(
+                width: 52,
+                height: 52,
+                decoration: BoxDecoration(color: ink, borderRadius: BorderRadius.circular(16)),
+                child: const Icon(Icons.add_rounded, color: lime, size: 28),
+              ),
+              const SizedBox(width: 16),
+              const Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('Crear sticker', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700, color: ink)),
+                    SizedBox(height: 2),
+                    Text('Desde un video, GIF, imagen o la cámara', style: TextStyle(fontSize: 14, color: Color(0xFF2C3311))),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _SourceButton extends StatelessWidget {
+  const _SourceButton({required this.icon, required this.label, required this.onTap});
+  final IconData icon;
+  final String label;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = SLColors.of(context);
+    return Expanded(
+      child: Material(
+        color: c.card,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16), side: BorderSide(color: c.line)),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(16),
+          onTap: onTap,
+          child: SizedBox(
+            height: 70,
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(icon, color: c.violet),
+                const SizedBox(height: 6),
+                Text(label, style: const TextStyle(fontSize: 13)),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _PackCard extends StatelessWidget {
+  const _PackCard({required this.pack});
+  final StickerPack pack;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = SLColors.of(context);
+    final lib = Library.instance;
+    final author = pack.publisher.isEmpty ? '' : 'por ${pack.publisher} · ';
+    return Material(
+      color: c.card,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20), side: BorderSide(color: c.line)),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(20),
+        onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => PackScreen(packId: pack.id))),
+        child: Padding(
+          padding: const EdgeInsets.all(14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(pack.name, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
+                        const SizedBox(height: 2),
+                        Text('$author${pack.stickers.length} de ${WaLimits.maxStickersPerPack} stickers',
+                            style: TextStyle(fontSize: 13, color: c.muted)),
+                      ],
+                    ),
+                  ),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                    decoration: BoxDecoration(color: c.chip, borderRadius: BorderRadius.circular(999)),
+                    child: Text(pack.hasSound ? 'Con sonido' : 'Animado',
+                        style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: c.chipText)),
+                  ),
+                ],
+              ),
+              if (pack.stickers.isNotEmpty) ...[
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    for (final s in pack.stickers.take(4)) ...[
+                      StickerTile(file: lib.fileOf(pack, s.thumb), hasSound: s.audio != null, size: 64),
+                      const SizedBox(width: 8),
+                    ],
+                  ],
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}

@@ -1,0 +1,113 @@
+package com.stickerlab.stickerlab
+
+import android.app.Activity
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import io.flutter.embedding.android.FlutterActivity
+import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.MethodChannel
+
+class MainActivity : FlutterActivity() {
+
+    companion object {
+        private const val CHANNEL = "stickerlab/whatsapp"
+        private const val ADD_PACK_REQUEST = 200
+        private val WHATSAPP_PACKAGES = listOf("com.whatsapp", "com.whatsapp.w4b")
+    }
+
+    private var pendingResult: MethodChannel.Result? = null
+
+    override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
+        super.configureFlutterEngine(flutterEngine)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL).setMethodCallHandler { call, result ->
+            when (call.method) {
+                "isWhatsAppInstalled" -> result.success(installedWhatsApp() != null)
+                "isPackAdded" -> {
+                    val id = call.argument<String>("identifier") ?: ""
+                    result.success(isPackAdded(id))
+                }
+                "addPack" -> {
+                    val id = call.argument<String>("identifier") ?: ""
+                    val name = call.argument<String>("name") ?: ""
+                    addPack(id, name, result)
+                }
+                else -> result.notImplemented()
+            }
+        }
+    }
+
+    private fun installedWhatsApp(): String? = WHATSAPP_PACKAGES.firstOrNull {
+        try {
+            packageManager.getPackageInfo(it, 0)
+            true
+        } catch (e: PackageManager.NameNotFoundException) {
+            false
+        }
+    }
+
+    /** Pregunta a WhatsApp (y WhatsApp Business) si el paquete ya fue agregado. */
+    private fun isPackAdded(identifier: String): Boolean {
+        val authority = StickerContentProvider.authorityFor(packageName)
+        for (pkg in WHATSAPP_PACKAGES) {
+            try {
+                val uri = Uri.Builder().scheme("content")
+                    .authority("$pkg.provider.sticker_whitelist_check")
+                    .appendPath("is_whitelisted")
+                    .appendQueryParameter("authority", authority)
+                    .appendQueryParameter("identifier", identifier)
+                    .build()
+                contentResolver.query(uri, null, null, null, null)?.use { c ->
+                    if (c.moveToFirst()) {
+                        val idx = c.getColumnIndex("result")
+                        if (idx >= 0 && c.getInt(idx) == 1) return true
+                    }
+                }
+            } catch (e: Exception) {
+                // WhatsApp no instalado o versión vieja: seguimos.
+            }
+        }
+        return false
+    }
+
+    private fun addPack(identifier: String, name: String, result: MethodChannel.Result) {
+        val pkg = installedWhatsApp()
+        if (pkg == null) {
+            result.success("not_installed")
+            return
+        }
+        if (pendingResult != null) {
+            result.error("busy", "Ya hay un envío en curso", null)
+            return
+        }
+        // Avisamos a WhatsApp que los datos cambiaron, por si ya tenía el paquete en caché.
+        contentResolver.notifyChange(Uri.parse("content://${StickerContentProvider.authorityFor(packageName)}/metadata"), null)
+
+        val intent = Intent("com.whatsapp.intent.action.ENABLE_STICKER_PACK").apply {
+            putExtra("sticker_pack_id", identifier)
+            putExtra("sticker_pack_authority", StickerContentProvider.authorityFor(packageName))
+            putExtra("sticker_pack_name", name)
+            setPackage(pkg)
+        }
+        try {
+            pendingResult = result
+            startActivityForResult(intent, ADD_PACK_REQUEST)
+        } catch (e: ActivityNotFoundException) {
+            pendingResult = null
+            result.success("not_installed")
+        }
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != ADD_PACK_REQUEST) return
+        val r = pendingResult ?: return
+        pendingResult = null
+        when {
+            resultCode == Activity.RESULT_OK -> r.success("added")
+            data?.getStringExtra("validation_error") != null -> r.success("error:" + data!!.getStringExtra("validation_error"))
+            else -> r.success("cancelled")
+        }
+    }
+}
