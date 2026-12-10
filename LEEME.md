@@ -4,7 +4,7 @@ App de Flutter para Android y iOS:
 
 - Crea stickers animados desde fotos (PNG, JPG, HEIC, WEBP…), GIF y videos (MP4, MOV, AVI, MKV, WEBM, 3GP, FLV, WMV, MPEG…), desde la galería, cualquier archivo o la cámara (foto o video).
 - Sonido: el del mismo video, un archivo importado (MP3, WAV, M4A, AAC, OGG, OPUS, FLAC, AMR, WMA, AIFF…) o una grabación con el micrófono de hasta 5 s.
-- Editor con recorte (hasta 10 s), encuadre (ajustar con fondo transparente o llenar), texto y velocidad.
+- Editor con recorte de tiempo (hasta 10 s), recorte de imagen en cuadrado, rectángulo o círculo, texto y velocidad.
 - Paquetes con nombre, autor e ícono. Los stickers se ordenan en grupos dentro de cada paquete y se pueden mover entre paquetes.
 - El botón «Enviar a WhatsApp» manda el paquete ya convertido: WebP animado de 512×512 y menos de 500 KB, con ícono de 96×96.
 - La app usa el modo claro u oscuro del teléfono.

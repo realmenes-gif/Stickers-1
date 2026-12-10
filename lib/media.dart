@@ -39,19 +39,34 @@ String _n(double v) => v.toStringAsFixed(3);
 /// Lo que el usuario decidió en el editor y en la pantalla de sonido.
 enum AudioMode { none, video, file, record }
 
+/// Forma del recorte: sin recorte (se ajusta con fondo transparente), cuadrado,
+/// rectángulo libre o círculo (cuadrado con lo de afuera transparente).
+enum CropShape { none, square, rect, circle }
+
 class EditSpec {
-  EditSpec({required this.source, required this.isImage, required this.duration, required this.hasAudio});
+  EditSpec({
+    required this.source,
+    required this.isImage,
+    required this.duration,
+    required this.hasAudio,
+    this.width = 0,
+    this.height = 0,
+  });
 
   /// Copia de trabajo ya normalizada (MP4 para videos/GIF, original para imágenes).
   final String source;
   final bool isImage;
   final double duration;
   final bool hasAudio;
+  final int width; // tamaño en píxeles de la copia de trabajo (0 = desconocido)
+  final int height;
 
   double start = 0;
   double end = 3;
   double speed = 1;
-  bool fill = false; // false = ajustar con fondo transparente, true = llenar recortando
+  CropShape cropShape = CropShape.none;
+  /// Recorte en coordenadas relativas (0 a 1) de la imagen o video.
+  double cropX = 0, cropY = 0, cropW = 1, cropH = 1;
   String text = '';
   Color textColor = Colors.white;
 
@@ -98,6 +113,15 @@ class Media {
     return double.tryParse(d ?? '') ?? 0;
   }
 
+  static Future<(int, int)> probeSize(String path) async {
+    final s = await FFprobeKit.getMediaInformation(path);
+    final streams = s.getMediaInformation()?.getStreams() ?? [];
+    for (final st in streams) {
+      if (st.getType() == 'video') return (st.getWidth() ?? 0, st.getHeight() ?? 0);
+    }
+    return (0, 0);
+  }
+
   static Future<bool> probeHasAudio(String path) async {
     final s = await FFprobeKit.getMediaInformation(path);
     final streams = s.getMediaInformation()?.getStreams() ?? [];
@@ -138,7 +162,8 @@ class Media {
       out,
     ]);
     if (!ok || !await File(out).exists()) return null;
-    return EditSpec(source: out, isImage: true, duration: 1, hasAudio: false)
+    final (w, h) = await probeSize(out);
+    return EditSpec(source: out, isImage: true, duration: 1, hasAudio: false, width: w, height: h)
       ..start = 0
       ..end = 1;
   }
@@ -159,7 +184,8 @@ class Media {
     // Un solo cuadro (por ejemplo una foto con extensión rara): mejor tratarlo como imagen.
     if (duration < 0.2) return null;
     final hasAudio = await probeHasAudio(out);
-    final spec = EditSpec(source: out, isImage: false, duration: duration, hasAudio: hasAudio);
+    final (w, h) = await probeSize(out);
+    final spec = EditSpec(source: out, isImage: false, duration: duration, hasAudio: hasAudio, width: w, height: h);
     spec.start = 0;
     spec.end = min(duration, 3);
     return spec;
@@ -221,18 +247,55 @@ class Media {
     return ['-ss', _n(s.start), '-t', _n(s.end - s.start), '-i', s.source];
   }
 
-  static String _frameFilter(EditSpec s) => s.fill
-      ? 'scale=512:512:force_original_aspect_ratio=increase,crop=512:512'
+  static String _cropFilter(EditSpec s) {
+    if (s.cropShape == CropShape.none) return '';
+    final w = s.cropW.clamp(0.01, 1.0), h = s.cropH.clamp(0.01, 1.0);
+    final x = s.cropX.clamp(0.0, 1.0 - w), y = s.cropY.clamp(0.0, 1.0 - h);
+    return 'crop=trunc(iw*${_n(w)}/2)*2:trunc(ih*${_n(h)}/2)*2:trunc(iw*${_n(x)}):trunc(ih*${_n(y)})';
+  }
+
+  static String _frameFilter(EditSpec s) => (s.cropShape == CropShape.square || s.cropShape == CropShape.circle)
+      ? 'scale=512:512'
       : 'scale=512:512:force_original_aspect_ratio=decrease,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=black@0';
 
-  static String _graph(EditSpec s, {required int fps, required bool withText, bool forThumb = false}) {
+  /// Arma el filtro: recorte → 512×512 → máscara de círculo → texto.
+  /// [maskIndex] y [textIndex] son las posiciones de esas entradas (-1 si no hay).
+  static (String, String) _graph(EditSpec s, {required int fps, required int maskIndex, required int textIndex, bool forThumb = false}) {
     final parts = <String>[];
     if (!s.isImage && !forThumb && s.speed != 1) parts.add('setpts=PTS/${_n(s.speed)}');
     if (!forThumb) parts.add('fps=$fps');
+    final crop = _cropFilter(s);
+    if (crop.isNotEmpty) parts.add(crop);
     parts.add('format=rgba');
     parts.add(_frameFilter(s));
-    final base = '[0:v]${parts.join(',')}[b]';
-    return withText ? '$base;[b][1:v]overlay=0:0:format=auto[o]' : base;
+    final graph = StringBuffer('[0:v]${parts.join(',')}[b]');
+    var last = '[b]';
+    if (maskIndex >= 0) {
+      graph.write(';[$maskIndex:v]scale=512:512,format=gray[m];$last[m]alphamerge[c]');
+      last = '[c]';
+    }
+    if (textIndex >= 0) {
+      graph.write(';$last[$textIndex:v]overlay=0:0:format=auto[o]');
+      last = '[o]';
+    }
+    return (graph.toString(), last);
+  }
+
+  /// Máscara para el recorte en círculo: blanco = se ve, negro = transparente.
+  static Future<String> _circleMask() async {
+    const size = 512.0;
+    final recorder = ui.PictureRecorder();
+    final canvas = Canvas(recorder, const Rect.fromLTWH(0, 0, size, size));
+    canvas.drawRect(const Rect.fromLTWH(0, 0, size, size), Paint()..color = Colors.black);
+    canvas.drawCircle(const Offset(size / 2, size / 2), size / 2 - 1, Paint()
+      ..color = Colors.white
+      ..isAntiAlias = true);
+    final image = await recorder.endRecording().toImage(size.toInt(), size.toInt());
+    final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
+    final dir = await workDir();
+    final path = '${dir.path}/mask_${randomId()}.png';
+    await File(path).writeAsBytes(Uint8List.view(bytes!.buffer));
+    return path;
   }
 
   /// Crea el WebP animado de 512×512 y lo comprime hasta que quede bajo 500 KB.
@@ -240,8 +303,13 @@ class Media {
     final dir = await workDir();
     final id = randomId();
     final textPng = await renderTextOverlay(s.text, s.textColor);
-    final textInput = textPng == null ? <String>[] : ['-i', textPng];
-    final label = textPng == null ? '[b]' : '[o]';
+    final maskPng = s.cropShape == CropShape.circle ? await _circleMask() : null;
+    final extraInputs = <String>[
+      if (maskPng != null) ...['-i', maskPng],
+      if (textPng != null) ...['-i', textPng],
+    ];
+    final maskIndex = maskPng == null ? -1 : 1;
+    final textIndex = textPng == null ? -1 : (maskPng == null ? 1 : 2);
 
     // Intentos de calidad: de mejor a más liviano.
     final attempts = s.isImage
@@ -255,10 +323,11 @@ class Media {
       onStep?.call('Creando sticker (calidad $quality)…');
       final old = File(webp);
       if (await old.exists()) await old.delete();
+      final (graph, label) = _graph(s, fps: fps, maskIndex: maskIndex, textIndex: textIndex);
       for (final codec in ['libwebp_anim', 'libwebp']) {
         final ok = await _run([
-          '-y', ..._inputs(s), ...textInput,
-          '-filter_complex', _graph(s, fps: fps, withText: textPng != null),
+          '-y', ..._inputs(s), ...extraInputs,
+          '-filter_complex', graph,
           '-map', label, '-an',
           '-c:v', codec, '-lossless', '0', '-quality', '$quality', '-compression_level', '4',
           '-loop', '0',
@@ -280,10 +349,11 @@ class Media {
 
     onStep?.call('Creando miniatura…');
     final thumb = '${dir.path}/th_$id.png';
+    final (thumbGraph, thumbLabel) = _graph(s, fps: 1, maskIndex: maskIndex, textIndex: textIndex, forThumb: true);
     final okThumb = await _run([
-      '-y', ..._inputs(s, forThumb: true), ...textInput,
-      '-filter_complex', _graph(s, fps: 1, withText: textPng != null, forThumb: true),
-      '-map', label, '-frames:v', '1',
+      '-y', ..._inputs(s, forThumb: true), ...extraInputs,
+      '-filter_complex', thumbGraph,
+      '-map', thumbLabel, '-frames:v', '1',
       thumb,
     ]);
     if (!okThumb) throw MediaException('No se pudo crear la miniatura del sticker.');
