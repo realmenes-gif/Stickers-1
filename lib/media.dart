@@ -40,8 +40,49 @@ String _n(double v) => v.toStringAsFixed(3);
 enum AudioMode { none, video, file, record }
 
 /// Forma del recorte: sin recorte (se ajusta con fondo transparente), cuadrado,
-/// rectángulo libre o círculo (cuadrado con lo de afuera transparente).
-enum CropShape { none, square, rect, circle }
+/// rectángulo libre, círculo (cuadrado con lo de afuera transparente) o
+/// contorno: se detecta solo y se ajusta con pincel o lazo (lo de afuera queda transparente).
+enum CropShape { none, square, rect, circle, free }
+
+/// Un ajuste manual del contorno: pincel o lazo, para agregar o quitar.
+/// Los puntos van en coordenadas relativas (0 a 1) de la imagen; [radius] es
+/// relativo al ancho de la imagen.
+class MaskStroke {
+  MaskStroke({required this.add, required this.lasso, required this.points, this.radius = 0.04});
+  final bool add;
+  final bool lasso;
+  final List<Offset> points;
+  final double radius;
+
+  /// Dibuja el trazo dentro de [area] (la imagen en pantalla o en la máscara).
+  void paintInto(Canvas canvas, Rect area, Paint paint) {
+    if (points.isEmpty) return;
+    final pts = [for (final p in points) Offset(area.left + p.dx * area.width, area.top + p.dy * area.height)];
+    if (lasso) {
+      if (pts.length < 3) return;
+      canvas.drawPath(Path()..addPolygon(pts, true), paint..style = PaintingStyle.fill);
+      return;
+    }
+    final r = radius * area.width;
+    if (pts.length == 1) {
+      canvas.drawCircle(pts.first, r, paint..style = PaintingStyle.fill);
+      return;
+    }
+    canvas.drawPath(
+      Path()..addPolygon(pts, false),
+      paint
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = r * 2
+        ..strokeCap = StrokeCap.round
+        ..strokeJoin = StrokeJoin.round,
+    );
+  }
+}
+
+Future<ui.Image> loadUiImage(String path) async {
+  final codec = await ui.instantiateImageCodec(await File(path).readAsBytes());
+  return (await codec.getNextFrame()).image;
+}
 
 class EditSpec {
   EditSpec({
@@ -53,8 +94,10 @@ class EditSpec {
     this.height = 0,
   });
 
-  /// Copia de trabajo ya normalizada (MP4 para videos/GIF, original para imágenes).
-  final String source;
+  /// Copia de trabajo ya normalizada (MP4 para videos/GIF, PNG para imágenes).
+  /// Cambia si se quita el fondo de una foto; [originalSource] guarda la de antes.
+  String source;
+  String? originalSource;
   final bool isImage;
   final double duration;
   final bool hasAudio;
@@ -67,8 +110,13 @@ class EditSpec {
   CropShape cropShape = CropShape.none;
   /// Recorte en coordenadas relativas (0 a 1) de la imagen o video.
   double cropX = 0, cropY = 0, cropW = 1, cropH = 1;
-  String text = '';
-  Color textColor = Colors.white;
+  /// Contorno: recorte automático (PNG con fondo transparente, del mismo tamaño
+  /// que [source]) más los ajustes manuales encima.
+  String? maskBase;
+  List<MaskStroke> maskStrokes = [];
+  Rect? maskBounds; // se calcula al crear el sticker
+
+  bool get hasMask => cropShape == CropShape.free && (maskBase != null || maskStrokes.isNotEmpty);
 
   AudioMode audioMode = AudioMode.none;
   String? audioSource; // m4a normalizado (archivo importado o grabación)
@@ -249,8 +297,10 @@ class Media {
 
   static String _cropFilter(EditSpec s) {
     if (s.cropShape == CropShape.none) return '';
-    final w = s.cropW.clamp(0.01, 1.0), h = s.cropH.clamp(0.01, 1.0);
-    final x = s.cropX.clamp(0.0, 1.0 - w), y = s.cropY.clamp(0.0, 1.0 - h);
+    if (s.cropShape == CropShape.free && (!s.hasMask || s.maskBounds == null)) return '';
+    final box = s.cropShape == CropShape.free ? s.maskBounds! : Rect.fromLTWH(s.cropX, s.cropY, s.cropW, s.cropH);
+    final w = box.width.clamp(0.01, 1.0), h = box.height.clamp(0.01, 1.0);
+    final x = box.left.clamp(0.0, 1.0 - w), y = box.top.clamp(0.0, 1.0 - h);
     return 'crop=trunc(iw*${_n(w)}/2)*2:trunc(ih*${_n(h)}/2)*2:trunc(iw*${_n(x)}):trunc(ih*${_n(y)})';
   }
 
@@ -267,11 +317,20 @@ class Media {
     final crop = _cropFilter(s);
     if (crop.isNotEmpty) parts.add(crop);
     parts.add('format=rgba');
-    parts.add(_frameFilter(s));
+    const fit = 'scale=512:512:force_original_aspect_ratio=decrease';
+    const pad = 'pad=512:512:(ow-iw)/2:(oh-ih)/2:color=black@0';
+    final free = s.cropShape == CropShape.free && maskIndex >= 0;
+    // Con contorno, la máscara se aplica antes de rellenar a 512×512 para que el
+    // relleno quede transparente de verdad.
+    parts.add(free ? fit : _frameFilter(s));
     final graph = StringBuffer('[0:v]${parts.join(',')}[b]');
     var last = '[b]';
     if (maskIndex >= 0) {
-      graph.write(';[$maskIndex:v]scale=512:512,format=gray[m];$last[m]alphamerge[c]');
+      if (free) {
+        graph.write(';[$maskIndex:v]${crop.isEmpty ? '' : '$crop,'}$fit,format=gray[m];$last[m]alphamerge,$pad[c]');
+      } else {
+        graph.write(';[$maskIndex:v]scale=512:512,format=gray[m];$last[m]alphamerge[c]');
+      }
       last = '[c]';
     }
     if (textIndex >= 0) {
@@ -279,6 +338,63 @@ class Media {
       last = '[o]';
     }
     return (graph.toString(), last);
+  }
+
+  /// Arma la máscara del contorno al tamaño de [EditSpec.source]: blanco = se
+  /// ve, negro = transparente. Devuelve también el rectángulo (relativo) que
+  /// ocupa lo que se ve, para recortar ahí. null si el contorno quedó vacío.
+  static Future<(String, Rect)?> buildMask(EditSpec s) async {
+    final w = s.width, h = s.height;
+    if (w <= 0 || h <= 0) return null;
+    final full = Rect.fromLTWH(0, 0, w.toDouble(), h.toDouble());
+    final recorder = ui.PictureRecorder();
+    final canvas = Canvas(recorder, full);
+    canvas.drawRect(full, Paint()..color = Colors.black);
+    if (s.maskBase != null) {
+      final base = await loadUiImage(s.maskBase!);
+      canvas.drawImageRect(
+        base,
+        Rect.fromLTWH(0, 0, base.width.toDouble(), base.height.toDouble()),
+        full,
+        Paint()..colorFilter = const ColorFilter.mode(Colors.white, BlendMode.srcIn),
+      );
+    }
+    for (final st in s.maskStrokes) {
+      st.paintInto(canvas, full, Paint()
+        ..color = st.add ? Colors.white : Colors.black
+        ..isAntiAlias = true);
+    }
+    final image = await recorder.endRecording().toImage(w, h);
+    final raw = await image.toByteData(format: ui.ImageByteFormat.rawRgba);
+    if (raw == null) return null;
+    var l = w, t = h, r = -1, b = -1;
+    for (var y = 0; y < h; y++) {
+      final row = y * w * 4;
+      for (var x = 0; x < w; x++) {
+        if (raw.getUint8(row + x * 4) > 127) {
+          if (x < l) l = x;
+          if (x > r) r = x;
+          if (y < t) t = y;
+          if (y > b) b = y;
+        }
+      }
+    }
+    if (r < 0) return null;
+    final png = await image.toByteData(format: ui.ImageByteFormat.png);
+    final dir = await workDir();
+    final out = '${dir.path}/fmask_${randomId()}.png';
+    await File(out).writeAsBytes(Uint8List.view(png!.buffer));
+    final bounds = Rect.fromLTRB(l / w, t / h, (r + 1) / w, (b + 1) / h);
+    return (out, bounds);
+  }
+
+  /// Saca un cuadro del video (o la foto) para detectar el contorno.
+  static Future<String?> frameForDetection(EditSpec s) async {
+    if (s.isImage) return s.source;
+    final dir = await workDir();
+    final out = '${dir.path}/frame_${randomId()}.png';
+    final ok = await _run(['-y', '-ss', _n(s.start), '-i', s.source, '-frames:v', '1', out]);
+    return ok ? out : null;
   }
 
   /// Máscara para el recorte en círculo: blanco = se ve, negro = transparente.
@@ -303,7 +419,15 @@ class Media {
     final dir = await workDir();
     final id = randomId();
     final textPng = await renderTextOverlay(s.text, s.textColor);
-    final maskPng = s.cropShape == CropShape.circle ? await _circleMask() : null;
+    String? maskPng;
+    if (s.cropShape == CropShape.circle) {
+      maskPng = await _circleMask();
+    } else if (s.hasMask) {
+      final built = await buildMask(s);
+      if (built == null) throw MediaException('El contorno quedó vacío. Agregá con el pincel lo que querés dejar.');
+      maskPng = built.$1;
+      s.maskBounds = built.$2;
+    }
     final extraInputs = <String>[
       if (maskPng != null) ...['-i', maskPng],
       if (textPng != null) ...['-i', textPng],

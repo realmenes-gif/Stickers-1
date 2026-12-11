@@ -4,7 +4,15 @@ import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
+import com.google.mlkit.common.MlKitException
+import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.segmentation.subject.SubjectSegmentation
+import com.google.mlkit.vision.segmentation.subject.SubjectSegmenterOptions
+import java.io.File
+import java.io.FileOutputStream
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -36,6 +44,54 @@ class MainActivity : FlutterActivity() {
                 else -> result.notImplemented()
             }
         }
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "stickerlab/tools").setMethodCallHandler { call, result ->
+            when (call.method) {
+                "removeBackground" -> removeBackground(
+                    call.argument<String>("path") ?: "",
+                    call.argument<String>("out") ?: "",
+                    result,
+                )
+                else -> result.notImplemented()
+            }
+        }
+    }
+
+    /** Quita el fondo con ML Kit (todo en el teléfono) y guarda un PNG transparente del mismo tamaño. */
+    private fun removeBackground(path: String, out: String, result: MethodChannel.Result) {
+        val bitmap = BitmapFactory.decodeFile(path)
+        if (bitmap == null) {
+            result.error("read", "No se pudo abrir la imagen", null)
+            return
+        }
+        val options = SubjectSegmenterOptions.Builder().enableForegroundBitmap().build()
+        val segmenter = SubjectSegmentation.getClient(options)
+        segmenter.process(InputImage.fromBitmap(bitmap, 0))
+            .addOnSuccessListener { r ->
+                val fg = r.foregroundBitmap
+                if (fg == null) {
+                    result.error("empty", null, null)
+                    segmenter.close()
+                    return@addOnSuccessListener
+                }
+                Thread {
+                    try {
+                        val sized = if (fg.width != bitmap.width || fg.height != bitmap.height) {
+                            Bitmap.createScaledBitmap(fg, bitmap.width, bitmap.height, true)
+                        } else fg
+                        FileOutputStream(File(out)).use { sized.compress(Bitmap.CompressFormat.PNG, 100, it) }
+                        runOnUiThread { result.success(out) }
+                    } catch (e: Exception) {
+                        runOnUiThread { result.error("write", e.message, null) }
+                    } finally {
+                        segmenter.close()
+                    }
+                }.start()
+            }
+            .addOnFailureListener { e ->
+                segmenter.close()
+                val downloading = e is MlKitException && e.errorCode == MlKitException.UNAVAILABLE
+                result.error(if (downloading) "downloading" else "failed", e.message, null)
+            }
     }
 
     private fun installedWhatsApp(): String? = WHATSAPP_PACKAGES.firstOrNull {

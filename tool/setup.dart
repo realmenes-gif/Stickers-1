@@ -4,6 +4,7 @@
 //   dart run tool/setup.dart
 //
 // - Android: minSdk 24 (lo pide FFmpegKit).
+// - Android: detector de contornos de ML Kit (quitar fondo).
 // - iOS: versión mínima 15.0 (lo pide FFmpegKit).
 import 'dart:io';
 
@@ -22,6 +23,21 @@ void main() {
       stdout.writeln('✔ $path: minSdk = 24');
       changed = true;
     }
+  }
+
+  // Android: detector de contornos de ML Kit (quitar fondo).
+  const mlkit = 'com.google.android.gms:play-services-mlkit-subject-segmentation:16.0.0-beta1';
+  for (final path in ['android/app/build.gradle.kts', 'android/app/build.gradle']) {
+    final f = File(path);
+    if (!f.existsSync()) continue;
+    final s = f.readAsStringSync();
+    if (s.contains('play-services-mlkit-subject-segmentation')) continue;
+    final block = path.endsWith('.kts')
+        ? '\ndependencies {\n    implementation("$mlkit")\n}\n'
+        : "\ndependencies {\n    implementation '$mlkit'\n}\n";
+    f.writeAsStringSync(s + block);
+    stdout.writeln('✔ $path: ML Kit (quitar fondo)');
+    changed = true;
   }
 
   final podfile = File('ios/Podfile');

@@ -1,9 +1,11 @@
 import 'dart:io';
 import 'dart:math';
+import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:video_player/video_player.dart';
 
+import '../background.dart';
 import '../crop_overlay.dart';
 import '../media.dart';
 import '../theme.dart';
@@ -24,6 +26,13 @@ class _EditorScreenState extends State<EditorScreen> {
   VideoPlayerController? _video;
   _Tool _tool = _Tool.crop;
   late final TextEditingController _text = TextEditingController(text: widget.spec.text);
+
+  // Contorno (quitar fondo)
+  ui.Image? _maskBase;
+  bool _detecting = false;
+  bool _brushAdd = true;
+  bool _lasso = false;
+  double _radius = 0.04;
 
   EditSpec get s => widget.spec;
 
@@ -105,6 +114,10 @@ class _EditorScreenState extends State<EditorScreen> {
 
   /// Cambia la forma del recorte y propone un recorte centrado que tenga sentido.
   void _setShape(CropShape shape) {
+    if (shape == CropShape.free) {
+      _openContour();
+      return;
+    }
     final m = _mediaSize;
     setState(() {
       s.cropShape = shape;
@@ -126,8 +139,50 @@ class _EditorScreenState extends State<EditorScreen> {
           s.cropH = 0.8;
           s.cropX = 0.1;
           s.cropY = 0.1;
+        case CropShape.free:
+          break;
       }
     });
+  }
+
+  /// Abre el contorno: la primera vez lo detecta solo; después se ajusta a mano.
+  void _openContour() {
+    _video?.pause();
+    _video?.seekTo(_d(s.start));
+    setState(() {
+      _tool = _Tool.background;
+      s.cropShape = CropShape.free;
+    });
+    if (s.maskBase == null && s.maskStrokes.isEmpty) _autoDetect();
+  }
+
+  Future<void> _autoDetect() async {
+    setState(() => _detecting = true);
+    try {
+      final frame = await Media.frameForDetection(s);
+      if (frame == null) throw MediaException('No se pudo tomar el cuadro para detectar el contorno.');
+      final cut = await BackgroundRemover.cutout(frame);
+      final img = await loadUiImage(cut);
+      if (!mounted) return;
+      setState(() {
+        s.maskBase = cut;
+        s.maskStrokes.clear();
+        _maskBase = img;
+      });
+    } catch (e) {
+      if (mounted) showMessage(context, e.toString());
+    } finally {
+      if (mounted) setState(() => _detecting = false);
+    }
+  }
+
+  void _selectTool(_Tool t) {
+    if (t == _Tool.background) {
+      _openContour();
+      return;
+    }
+    if (_tool == _Tool.background) _video?.play();
+    setState(() => _tool = t);
   }
 
   Widget _preview(VideoPlayerController? v, double side) {
@@ -144,7 +199,8 @@ class _EditorScreenState extends State<EditorScreen> {
       media = const Center(child: CircularProgressIndicator());
     }
 
-    final cropping = s.cropShape != CropShape.none;
+    final cropping = s.cropShape != CropShape.none && s.cropShape != CropShape.free;
+    final contour = s.cropShape == CropShape.free;
     return Checkerboard(
       child: Stack(
         children: [
@@ -164,6 +220,23 @@ class _EditorScreenState extends State<EditorScreen> {
                 }),
               ),
             ),
+          if (contour)
+            Positioned.fill(
+              child: IgnorePointer(
+                ignoring: _tool != _Tool.background,
+                child: MaskOverlay(
+                  mediaRect: mediaRect,
+                  base: _maskBase,
+                  strokes: s.maskStrokes,
+                  add: _brushAdd,
+                  lasso: _lasso,
+                  radius: _radius,
+                  onStroke: (st) => setState(() => s.maskStrokes.add(st)),
+                ),
+              ),
+            ),
+          if (_detecting)
+            const Positioned.fill(child: ColoredBox(color: Color(0x66000000), child: Center(child: CircularProgressIndicator()))),
           if (s.text.trim().isNotEmpty)
             IgnorePointer(
               child: Align(
@@ -253,11 +326,11 @@ class _EditorScreenState extends State<EditorScreen> {
                   ],
                   Row(
                     children: [
-                      _ToolButton(icon: Icons.crop_rounded, label: 'Recortar', selected: _tool == _Tool.crop, onTap: () => setState(() => _tool = _Tool.crop)),
-                      _ToolButton(icon: Icons.auto_fix_high_outlined, label: 'Quitar fondo', selected: _tool == _Tool.background, onTap: () => setState(() => _tool = _Tool.background)),
-                      _ToolButton(icon: Icons.title_rounded, label: 'Texto', selected: _tool == _Tool.text, onTap: () => setState(() => _tool = _Tool.text)),
+                      _ToolButton(icon: Icons.crop_rounded, label: 'Recortar', selected: _tool == _Tool.crop, onTap: () => _selectTool(_Tool.crop)),
+                      _ToolButton(icon: Icons.auto_fix_high_outlined, label: 'Contorno', selected: _tool == _Tool.background, onTap: () => _selectTool(_Tool.background)),
+                      _ToolButton(icon: Icons.title_rounded, label: 'Texto', selected: _tool == _Tool.text, onTap: () => _selectTool(_Tool.text)),
                       if (!s.isImage)
-                        _ToolButton(icon: Icons.speed_rounded, label: 'Velocidad', selected: _tool == _Tool.speed, onTap: () => setState(() => _tool = _Tool.speed)),
+                        _ToolButton(icon: Icons.speed_rounded, label: 'Velocidad', selected: _tool == _Tool.speed, onTap: () => _selectTool(_Tool.speed)),
                     ],
                   ),
                   const SizedBox(height: 14),
@@ -289,31 +362,103 @@ class _EditorScreenState extends State<EditorScreen> {
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            PillTabs<CropShape>(
-              items: const [
-                (CropShape.none, 'Original'),
-                (CropShape.square, 'Cuadrado'),
-                (CropShape.rect, 'Rectángulo'),
-                (CropShape.circle, 'Círculo'),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (final (shape, label) in const [
+                  (CropShape.none, 'Original'),
+                  (CropShape.square, 'Cuadrado'),
+                  (CropShape.rect, 'Rectángulo'),
+                  (CropShape.circle, 'Círculo'),
+                  (CropShape.free, 'Contorno'),
+                ])
+                  ChoiceChip(
+                    label: Text(label),
+                    selected: s.cropShape == shape,
+                    showCheckmark: false,
+                    onSelected: (_) => _setShape(shape),
+                  ),
               ],
-              value: s.cropShape,
-              onChanged: _setShape,
             ),
             const SizedBox(height: 10),
             Text(
-              s.cropShape == CropShape.none
-                  ? 'Se usa completo, con fondo transparente alrededor.'
-                  : 'Arrastrá el recuadro para moverlo y las esquinas para cambiar el tamaño.',
+              switch (s.cropShape) {
+                CropShape.none => 'Se usa completo, con fondo transparente alrededor.',
+                CropShape.free => 'Recorta solo la silueta y deja el fondo transparente. Ajustalo en «Contorno».',
+                _ => 'Arrastrá el recuadro para moverlo y las esquinas para cambiar el tamaño.',
+              },
               style: TextStyle(fontSize: 12, color: c.muted),
             ),
           ],
         );
       case _Tool.background:
-        return SectionCard(
-          child: Text(
-            'Quitar el fondo automáticamente llega en una próxima versión. Por ahora, si tu imagen o video ya tiene fondo transparente, usá el recorte «Original» o en círculo.',
-            style: TextStyle(color: c.muted, height: 1.4),
-          ),
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            OutlinedButton.icon(
+              onPressed: _detecting ? null : _autoDetect,
+              icon: const Icon(Icons.auto_awesome_rounded),
+              label: Text(s.maskBase == null ? 'Detectar automático' : 'Detectar de nuevo'),
+            ),
+            const SizedBox(height: 12),
+            PillTabs<bool>(
+              items: const [(true, 'Agregar'), (false, 'Quitar')],
+              value: _brushAdd,
+              onChanged: (v) => setState(() => _brushAdd = v),
+            ),
+            const SizedBox(height: 8),
+            PillTabs<bool>(
+              items: const [(false, 'Pincel'), (true, 'Lazo')],
+              value: _lasso,
+              onChanged: (v) => setState(() => _lasso = v),
+            ),
+            if (!_lasso) ...[
+              const SizedBox(height: 8),
+              Row(children: [
+                Text('Tamaño', style: TextStyle(fontSize: 13, color: c.muted)),
+                Expanded(
+                  child: Slider(value: _radius, min: 0.01, max: 0.12, onChanged: (v) => setState(() => _radius = v)),
+                ),
+              ]),
+            ],
+            const SizedBox(height: 4),
+            Row(children: [
+              Expanded(
+                child: TextButton.icon(
+                  onPressed: s.maskStrokes.isEmpty ? null : () => setState(() => s.maskStrokes.removeLast()),
+                  icon: const Icon(Icons.undo_rounded),
+                  label: const Text('Deshacer'),
+                ),
+              ),
+              Expanded(
+                child: TextButton.icon(
+                  onPressed: (s.maskStrokes.isEmpty && s.maskBase == null)
+                      ? null
+                      : () => setState(() {
+                            s.maskStrokes.clear();
+                            s.maskBase = null;
+                            _maskBase = null;
+                          }),
+                  icon: const Icon(Icons.delete_sweep_outlined),
+                  label: const Text('Borrar todo'),
+                ),
+              ),
+            ]),
+            Text(
+              _lasso
+                  ? 'Con el lazo, rodeá con el dedo una zona para ${_brushAdd ? 'agregarla' : 'quitarla'}.'
+                  : 'Pasá el dedo para ${_brushAdd ? 'agregar' : 'quitar'}. Lo oscuro es lo que se va a quitar.',
+              style: TextStyle(fontSize: 12, color: c.muted),
+            ),
+            if (!s.isImage) ...[
+              const SizedBox(height: 6),
+              Text(
+                'En videos el contorno se detecta en el primer cuadro del recorte y queda fijo: funciona mejor si lo que querés dejar no se mueve mucho.',
+                style: TextStyle(fontSize: 12, color: c.muted, height: 1.4),
+              ),
+            ],
+          ],
         );
       case _Tool.text:
         const colors = [Colors.white, Colors.black, lime, Color(0xFFFF8A5B), Color(0xFF5BC8FF), Color(0xFF9B87F5)];

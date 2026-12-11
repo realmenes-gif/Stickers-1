@@ -5,6 +5,7 @@ App de Flutter para Android y iOS:
 - Crea stickers animados desde fotos (PNG, JPG, HEIC, WEBP…), GIF y videos (MP4, MOV, AVI, MKV, WEBM, 3GP, FLV, WMV, MPEG…), desde la galería, cualquier archivo o la cámara (foto o video).
 - Sonido: el del mismo video, un archivo importado (MP3, WAV, M4A, AAC, OGG, OPUS, FLAC, AMR, WMA, AIFF…) o una grabación con el micrófono de hasta 5 s.
 - Editor con recorte de tiempo (hasta 10 s), recorte de imagen en cuadrado, rectángulo o círculo, texto y velocidad.
+- Contorno (quitar fondo): detecta la silueta solo, con ML Kit en Android y Vision en iPhone con iOS 17 o más nuevo. Después se ajusta con pincel o lazo, para agregar o quitar, y el fondo queda transparente.
 - Paquetes con nombre, autor e ícono. Los stickers se ordenan en grupos dentro de cada paquete y se pueden mover entre paquetes.
 - El botón «Enviar a WhatsApp» manda el paquete ya convertido: WebP animado de 512×512 y menos de 500 KB, con ícono de 96×96.
 - La app usa el modo claro u oscuro del teléfono.
@@ -12,7 +13,7 @@ App de Flutter para Android y iOS:
 ## Lo que todavía no hace
 
 - **El sonido no llega a WhatsApp.** La app lo guarda con cada sticker y lo reproduce, pero WhatsApp aún no tiene una forma oficial de recibir stickers con sonido desde otras apps (dijeron que está en sus planes). El punto para agregarlo cuando exista es `lib/whatsapp.dart`.
-- **Quitar fondo** aparece como «próximamente».
+- En videos el contorno se detecta en un cuadro y queda fijo, así que funciona mejor si lo que se recorta no se mueve mucho.
 - WhatsApp pide **mínimo 3 stickers por paquete**. Con menos, la app los guarda y avisa cuántos faltan.
 
 ## Requisitos
