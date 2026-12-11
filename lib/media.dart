@@ -44,6 +44,9 @@ enum AudioMode { none, video, file, record }
 /// contorno: se detecta solo y se ajusta con pincel o lazo (lo de afuera queda transparente).
 enum CropShape { none, square, rect, circle, free }
 
+/// Borde alrededor de la silueta (o de la forma del recorte).
+enum OutlineStyle { none, solid, double, glow, shadow }
+
 /// Un ajuste manual del contorno: pincel o lazo, para agregar o quitar.
 /// Los puntos van en coordenadas relativas (0 a 1) de la imagen; [radius] es
 /// relativo al ancho de la imagen.
@@ -120,6 +123,10 @@ class EditSpec {
 
   String text = '';
   Color textColor = Colors.white;
+
+  OutlineStyle borderStyle = OutlineStyle.none;
+  Color borderColor = Colors.white;
+  double borderWidth = 12; // píxeles sobre 512
 
   AudioMode audioMode = AudioMode.none;
   String? audioSource; // m4a normalizado (archivo importado o grabación)
@@ -313,6 +320,57 @@ class Media {
 
   /// Arma el filtro: recorte → 512×512 → máscara de círculo → texto.
   /// [maskIndex] y [textIndex] son las posiciones de esas entradas (-1 si no hay).
+  static String _hex(Color c) => '0x${(c.toARGB32() & 0xFFFFFF).toRadixString(16).padLeft(6, '0').toUpperCase()}';
+
+  /// Lugar que se deja alrededor para que el borde no quede cortado.
+  static int _borderMargin(EditSpec s) {
+    final r = s.borderWidth;
+    switch (s.borderStyle) {
+      case OutlineStyle.none:
+        return 0;
+      case OutlineStyle.solid:
+        return (r * 1.15 + 3).round();
+      case OutlineStyle.double:
+        return (r * 1.6 + 3).round();
+      case OutlineStyle.glow:
+        return (r * 1.9 + 3).round();
+      case OutlineStyle.shadow:
+        return (r * 1.4 + 4).round();
+    }
+  }
+
+  /// Capa de color con la forma de [alphaFrom] agrandada: el borde.
+  /// gblur + lut agranda la silueta de forma redondeada (como dilatar).
+  static String _layer(String src, String id, double sigma, String lut, Color color, {int shift = 0}) {
+    final move = shift > 0 ? 'pad=${512 + shift}:${512 + shift}:$shift:$shift:color=black@0,crop=512:512:0:0,' : '';
+    return '[${src}a]${move}format=rgba,alphaextract,gblur=sigma=${sigma.toStringAsFixed(2)},lut=c0=\'$lut\'[${id}m];'
+        '[${src}c]drawbox=x=0:y=0:w=iw:h=ih:color=${_hex(color)}:t=fill,format=rgb24[${id}k];'
+        '[${id}k][${id}m]alphamerge[$id]';
+  }
+
+  static String _border(EditSpec s, String input, String output) {
+    final r = s.borderWidth;
+    const hard = 'clip((val-4)*48,0,255)';
+    switch (s.borderStyle) {
+      case OutlineStyle.none:
+        return '';
+      case OutlineStyle.solid:
+        return '${input}split=3[bo][b1a][b1c];${_layer('b1', 'l1', r / 2, hard, s.borderColor)};[l1][bo]overlay=format=auto$output';
+      case OutlineStyle.double:
+        final inner = s.borderColor.computeLuminance() > 0.8 ? Colors.black : Colors.white;
+        return '${input}split=5[bo][b1a][b1c][b2a][b2c];'
+            '${_layer('b1', 'l1', r * 0.75, hard, s.borderColor)};'
+            '${_layer('b2', 'l2', r * 0.3, hard, inner)};'
+            '[l1][l2]overlay=format=auto[l12];[l12][bo]overlay=format=auto$output';
+      case OutlineStyle.glow:
+        return '${input}split=3[bo][b1a][b1c];${_layer('b1', 'l1', r * 0.8, 'clip(val*4,0,255)', s.borderColor)};[l1][bo]overlay=format=auto$output';
+      case OutlineStyle.shadow:
+        return '${input}split=3[bo][b1a][b1c];${_layer('b1', 'l1', r / 2.5, 'val*0.6', s.borderColor, shift: (r * 0.6).round() + 2)};[l1][bo]overlay=format=auto$output';
+    }
+  }
+
+  /// Arma el filtro: recorte → tamaño → máscara (círculo o contorno) → 512×512 → borde → texto.
+  /// [maskIndex] y [textIndex] son las posiciones de esas entradas (-1 si no hay).
   static (String, String) _graph(EditSpec s, {required int fps, required int maskIndex, required int textIndex, bool forThumb = false}) {
     final parts = <String>[];
     if (!s.isImage && !forThumb && s.speed != 1) parts.add('setpts=PTS/${_n(s.speed)}');
@@ -320,21 +378,30 @@ class Media {
     final crop = _cropFilter(s);
     if (crop.isNotEmpty) parts.add(crop);
     parts.add('format=rgba');
-    const fit = 'scale=512:512:force_original_aspect_ratio=decrease';
+
+    final inner = 512 - 2 * _borderMargin(s);
+    final fit = 'scale=$inner:$inner:force_original_aspect_ratio=decrease';
+    final square = 'scale=$inner:$inner';
     const pad = 'pad=512:512:(ow-iw)/2:(oh-ih)/2:color=black@0';
-    final free = s.cropShape == CropShape.free && maskIndex >= 0;
-    // Con contorno, la máscara se aplica antes de rellenar a 512×512 para que el
-    // relleno quede transparente de verdad.
-    parts.add(free ? fit : _frameFilter(s));
+    final squareShape = s.cropShape == CropShape.square || s.cropShape == CropShape.circle;
+    final masked = maskIndex >= 0;
+
+    parts.add(squareShape ? square : fit);
+    // Sin máscara se rellena a 512 de una vez; con máscara, después de aplicarla
+    // para que el relleno quede transparente de verdad.
+    if (!masked) parts.add(pad);
     final graph = StringBuffer('[0:v]${parts.join(',')}[b]');
     var last = '[b]';
-    if (maskIndex >= 0) {
-      if (free) {
-        graph.write(';[$maskIndex:v]${crop.isEmpty ? '' : '$crop,'}$fit,format=gray[m];$last[m]alphamerge,$pad[c]');
-      } else {
-        graph.write(';[$maskIndex:v]scale=512:512,format=gray[m];$last[m]alphamerge[c]');
-      }
+    if (masked) {
+      final maskChain = s.cropShape == CropShape.circle
+          ? '$square,format=gray'
+          : '${crop.isEmpty ? '' : '$crop,'}$fit,format=gray';
+      graph.write(';[$maskIndex:v]$maskChain[m];$last[m]alphamerge,$pad[c]');
       last = '[c]';
+    }
+    if (s.borderStyle != OutlineStyle.none) {
+      graph.write(';${_border(s, last, '[e]')}');
+      last = '[e]';
     }
     if (textIndex >= 0) {
       graph.write(';$last[$textIndex:v]overlay=0:0:format=auto[o]');
@@ -342,6 +409,11 @@ class Media {
     }
     return (graph.toString(), last);
   }
+
+  /// Solo para pruebas: el filtro de FFmpeg que se usaría.
+  @visibleForTesting
+  static (String, String) graphForTest(EditSpec s, {required int maskIndex, required int textIndex}) =>
+      _graph(s, fps: 15, maskIndex: maskIndex, textIndex: textIndex);
 
   /// Arma la máscara del contorno al tamaño de [EditSpec.source]: blanco = se
   /// ve, negro = transparente. Devuelve también el rectángulo (relativo) que
@@ -418,9 +490,8 @@ class Media {
   }
 
   /// Crea el WebP animado de 512×512 y lo comprime hasta que quede bajo 500 KB.
-  static Future<RenderResult> renderSticker(EditSpec s, {void Function(String)? onStep}) async {
-    final dir = await workDir();
-    final id = randomId();
+  /// Texto y máscara como entradas extra de FFmpeg.
+  static Future<(List<String>, int, int)> _extras(EditSpec s) async {
     final textPng = await renderTextOverlay(s.text, s.textColor);
     String? maskPng;
     if (s.cropShape == CropShape.circle) {
@@ -437,6 +508,56 @@ class Media {
     ];
     final maskIndex = maskPng == null ? -1 : 1;
     final textIndex = textPng == null ? -1 : (maskPng == null ? 1 : 2);
+    return (extraInputs, maskIndex, textIndex);
+  }
+
+  /// Un cuadro del sticker tal como va a quedar (para la vista previa del borde).
+  static Future<String?> renderPreview(EditSpec s) async {
+    final (extraInputs, maskIndex, textIndex) = await _extras(s);
+    final dir = await workDir();
+    final out = '${dir.path}/pv_${randomId()}.png';
+    final (graph, label) = _graph(s, fps: 1, maskIndex: maskIndex, textIndex: textIndex, forThumb: true);
+    final ok = await _run(['-y', ..._inputs(s, forThumb: true), ...extraInputs, '-filter_complex', graph, '-map', label, '-frames:v', '1', out]);
+    return ok ? out : null;
+  }
+
+  /// Recorta [region] (relativo) de un cuadro, busca el contorno ahí adentro y
+  /// devuelve un PNG del tamaño completo con el resultado en su lugar. Sirve
+  /// para «Mejorar con lo marcado»: así el detector se concentra en lo que la
+  /// persona señaló (por ejemplo un escudo sobre una camiseta).
+  static Future<(String, Rect)?> regionForRefine(EditSpec s, Rect region) async {
+    final frame = await frameForDetection(s);
+    if (frame == null || s.width <= 0 || s.height <= 0) return null;
+    final x = (region.left * s.width).floor().clamp(0, s.width - 2);
+    final y = (region.top * s.height).floor().clamp(0, s.height - 2);
+    final w = (region.width * s.width).ceil().clamp(2, s.width - x);
+    final h = (region.height * s.height).ceil().clamp(2, s.height - y);
+    final dir = await workDir();
+    final out = '${dir.path}/reg_${randomId()}.png';
+    final ok = await _run(['-y', '-i', frame, '-vf', 'crop=$w:$h:$x:$y', '-frames:v', '1', out]);
+    if (!ok) return null;
+    return (out, Rect.fromLTWH(x.toDouble(), y.toDouble(), w.toDouble(), h.toDouble()));
+  }
+
+  /// Pone el recorte de una región dentro de un PNG transparente del tamaño completo.
+  static Future<String> placeCutout(EditSpec s, String cutPng, Rect pixelRect) async {
+    final full = Rect.fromLTWH(0, 0, s.width.toDouble(), s.height.toDouble());
+    final img = await loadUiImage(cutPng);
+    final recorder = ui.PictureRecorder();
+    final canvas = Canvas(recorder, full);
+    canvas.drawImageRect(img, Rect.fromLTWH(0, 0, img.width.toDouble(), img.height.toDouble()), pixelRect, Paint());
+    final image = await recorder.endRecording().toImage(s.width, s.height);
+    final png = await image.toByteData(format: ui.ImageByteFormat.png);
+    final dir = await workDir();
+    final out = '${dir.path}/place_${randomId()}.png';
+    await File(out).writeAsBytes(Uint8List.view(png!.buffer));
+    return out;
+  }
+
+  static Future<RenderResult> renderSticker(EditSpec s, {void Function(String)? onStep}) async {
+    final dir = await workDir();
+    final id = randomId();
+    final (extraInputs, maskIndex, textIndex) = await _extras(s);
 
     // Intentos de calidad: de mejor a más liviano.
     final attempts = s.isImage

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:math';
 import 'dart:ui' as ui;
@@ -12,7 +13,7 @@ import '../theme.dart';
 import '../widgets.dart';
 import 'sound_screen.dart';
 
-enum _Tool { crop, background, text, speed }
+enum _Tool { crop, background, text, border, speed }
 
 class EditorScreen extends StatefulWidget {
   const EditorScreen({super.key, required this.spec});
@@ -33,6 +34,11 @@ class _EditorScreenState extends State<EditorScreen> {
   bool _brushAdd = true;
   bool _lasso = false;
   double _radius = 0.04;
+
+  // Borde: vista previa real (un cuadro hecho con FFmpeg)
+  String? _preview;
+  bool _previewing = false;
+  Timer? _previewTimer;
 
   EditSpec get s => widget.spec;
 
@@ -69,6 +75,7 @@ class _EditorScreenState extends State<EditorScreen> {
     _video?.removeListener(_loop);
     _video?.dispose();
     _text.dispose();
+    _previewTimer?.cancel();
     super.dispose();
   }
 
@@ -183,6 +190,81 @@ class _EditorScreenState extends State<EditorScreen> {
     }
     if (_tool == _Tool.background) _video?.play();
     setState(() => _tool = t);
+    if (t == _Tool.border) _schedulePreview(immediate: true);
+  }
+
+  void _schedulePreview({bool immediate = false}) {
+    _previewTimer?.cancel();
+    _previewTimer = Timer(Duration(milliseconds: immediate ? 0 : 450), _renderPreview);
+  }
+
+  Future<void> _renderPreview() async {
+    if (!mounted) return;
+    setState(() => _previewing = true);
+    try {
+      final p = await Media.renderPreview(s);
+      if (mounted) setState(() => _preview = p);
+    } catch (e) {
+      if (mounted) showMessage(context, e.toString());
+    } finally {
+      if (mounted) setState(() => _previewing = false);
+    }
+  }
+
+  /// Área (relativa) de lo que la persona marcó para agregar, con margen.
+  Rect? _markedRegion() {
+    var l = 1.0, t = 1.0, r = 0.0, b = 0.0;
+    var any = false;
+    final aspect = _mediaSize.width / _mediaSize.height;
+    for (final st in s.maskStrokes.where((st) => st.add)) {
+      final rx = st.lasso ? 0.0 : st.radius;
+      final ry = st.lasso ? 0.0 : st.radius * aspect;
+      for (final p in st.points) {
+        any = true;
+        l = min(l, p.dx - rx);
+        r = max(r, p.dx + rx);
+        t = min(t, p.dy - ry);
+        b = max(b, p.dy + ry);
+      }
+    }
+    if (!any) return null;
+    const m = 0.08;
+    var rect = Rect.fromLTRB(l - m, t - m, r + m, b + m);
+    if (rect.width < 0.2) rect = Rect.fromCenter(center: rect.center, width: 0.2, height: rect.height);
+    if (rect.height < 0.2) rect = Rect.fromCenter(center: rect.center, width: rect.width, height: 0.2);
+    return Rect.fromLTRB(max(0.0, rect.left), max(0.0, rect.top), min(1.0, rect.right), min(1.0, rect.bottom));
+  }
+
+  /// «Mejorar con lo marcado»: detecta el contorno solo dentro de lo que se marcó.
+  Future<void> _refine() async {
+    final region = _markedRegion();
+    if (region == null) {
+      showMessage(context, 'Primero marcá con «Agregar» lo que querés dejar.');
+      return;
+    }
+    setState(() => _detecting = true);
+    try {
+      final r = await Media.regionForRefine(s, region);
+      if (r == null) throw MediaException('No se pudo preparar la zona marcada.');
+      String cut;
+      try {
+        cut = await BackgroundRemover.cutout(r.$1);
+      } on MediaException {
+        throw MediaException('No encontré nada claro dentro de lo marcado. Marcá un poco más amplio o ajustalo con el pincel.');
+      }
+      final placed = await Media.placeCutout(s, cut, r.$2);
+      final img = await loadUiImage(placed);
+      if (!mounted) return;
+      setState(() {
+        s.maskBase = placed;
+        s.maskStrokes.clear();
+        _maskBase = img;
+      });
+    } catch (e) {
+      if (mounted) showMessage(context, e.toString());
+    } finally {
+      if (mounted) setState(() => _detecting = false);
+    }
   }
 
   Widget _preview(VideoPlayerController? v, double side) {
@@ -329,6 +411,7 @@ class _EditorScreenState extends State<EditorScreen> {
                       _ToolButton(icon: Icons.crop_rounded, label: 'Recortar', selected: _tool == _Tool.crop, onTap: () => _selectTool(_Tool.crop)),
                       _ToolButton(icon: Icons.auto_fix_high_outlined, label: 'Contorno', selected: _tool == _Tool.background, onTap: () => _selectTool(_Tool.background)),
                       _ToolButton(icon: Icons.title_rounded, label: 'Texto', selected: _tool == _Tool.text, onTap: () => _selectTool(_Tool.text)),
+                      _ToolButton(icon: Icons.border_outer_rounded, label: 'Borde', selected: _tool == _Tool.border, onTap: () => _selectTool(_Tool.border)),
                       if (!s.isImage)
                         _ToolButton(icon: Icons.speed_rounded, label: 'Velocidad', selected: _tool == _Tool.speed, onTap: () => _selectTool(_Tool.speed)),
                     ],
@@ -396,10 +479,24 @@ class _EditorScreenState extends State<EditorScreen> {
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
+            if (s.maskStrokes.any((st) => st.add)) ...[
+              FilledButton.icon(
+                style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(48)),
+                onPressed: _detecting ? null : _refine,
+                icon: const Icon(Icons.auto_fix_high_rounded),
+                label: const Text('Mejorar con lo marcado'),
+              ),
+              const SizedBox(height: 8),
+            ],
             OutlinedButton.icon(
               onPressed: _detecting ? null : _autoDetect,
               icon: const Icon(Icons.auto_awesome_rounded),
-              label: Text(s.maskBase == null ? 'Detectar automático' : 'Detectar de nuevo'),
+              label: Text(s.maskBase == null ? 'Detectar automático' : 'Detectar de nuevo (todo)'),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              '¿Agarró de más? Marcá encima, con pincel o lazo, lo que querés y tocá «Mejorar con lo marcado»: busca el borde exacto solo ahí.',
+              style: TextStyle(fontSize: 12, color: c.muted, height: 1.4),
             ),
             const SizedBox(height: 12),
             PillTabs<bool>(
@@ -458,6 +555,95 @@ class _EditorScreenState extends State<EditorScreen> {
                 style: TextStyle(fontSize: 12, color: c.muted, height: 1.4),
               ),
             ],
+          ],
+        );
+      case _Tool.border:
+        const borderColors = [Colors.white, Colors.black, lime, Color(0xFFE53935), Color(0xFF1E88E5), Color(0xFFFFD600), Color(0xFFFF4FA3), Color(0xFF9B87F5), Color(0xFF00E5FF)];
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('Estilo', style: TextStyle(fontSize: 13, color: c.muted)),
+            const SizedBox(height: 6),
+            Wrap(spacing: 8, runSpacing: 8, children: [
+              for (final (style, label) in const [
+                (OutlineStyle.none, 'Sin borde'),
+                (OutlineStyle.solid, 'Sólido'),
+                (OutlineStyle.double, 'Doble'),
+                (OutlineStyle.glow, 'Brillo'),
+                (OutlineStyle.shadow, 'Sombra'),
+              ])
+                ChoiceChip(
+                  label: Text(label),
+                  selected: s.borderStyle == style,
+                  showCheckmark: false,
+                  onSelected: (_) {
+                    setState(() {
+                      s.borderStyle = style;
+                      if (style == OutlineStyle.shadow && s.borderColor == Colors.white) s.borderColor = Colors.black;
+                    });
+                    _schedulePreview();
+                  },
+                ),
+            ]),
+            if (s.borderStyle != OutlineStyle.none) ...[
+              const SizedBox(height: 14),
+              Text('Color', style: TextStyle(fontSize: 13, color: c.muted)),
+              const SizedBox(height: 6),
+              Wrap(spacing: 10, runSpacing: 10, children: [
+                for (final col in borderColors)
+                  Semantics(
+                    label: 'Color del borde',
+                    selected: s.borderColor == col,
+                    button: true,
+                    child: InkWell(
+                      customBorder: const CircleBorder(),
+                      onTap: () {
+                        setState(() => s.borderColor = col);
+                        _schedulePreview();
+                      },
+                      child: Container(
+                        width: 44,
+                        height: 44,
+                        decoration: BoxDecoration(
+                          color: col,
+                          shape: BoxShape.circle,
+                          border: Border.all(color: s.borderColor == col ? c.violet : c.line, width: s.borderColor == col ? 3 : 1),
+                        ),
+                      ),
+                    ),
+                  ),
+              ]),
+              const SizedBox(height: 10),
+              Row(children: [
+                Text('Grosor', style: TextStyle(fontSize: 13, color: c.muted)),
+                Expanded(
+                  child: Slider(
+                    value: s.borderWidth,
+                    min: 3,
+                    max: 30,
+                    onChanged: (v) => setState(() => s.borderWidth = v),
+                    onChangeEnd: (_) => _schedulePreview(),
+                  ),
+                ),
+                Text('${s.borderWidth.round()}', style: const TextStyle(fontWeight: FontWeight.w600)),
+              ]),
+            ],
+            const SizedBox(height: 12),
+            Text('Así va a quedar', style: TextStyle(fontSize: 13, color: c.muted)),
+            const SizedBox(height: 6),
+            Center(
+              child: Checkerboard(
+                radius: 16,
+                child: SizedBox(
+                  width: 160,
+                  height: 160,
+                  child: Stack(fit: StackFit.expand, children: [
+                    if (_preview != null) Image.file(File(_preview!), fit: BoxFit.contain, gaplessPlayback: true),
+                    if (_previewing) const Center(child: CircularProgressIndicator()),
+                  ]),
+                ),
+              ),
+            ),
           ],
         );
       case _Tool.text:
