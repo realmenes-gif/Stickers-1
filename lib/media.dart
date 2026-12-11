@@ -118,6 +118,9 @@ class EditSpec {
 
   bool get hasMask => cropShape == CropShape.free && (maskBase != null || maskStrokes.isNotEmpty);
 
+  String text = '';
+  Color textColor = Colors.white;
+
   AudioMode audioMode = AudioMode.none;
   String? audioSource; // m4a normalizado (archivo importado o grabación)
   double audioStart = 0;
