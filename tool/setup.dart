@@ -66,7 +66,11 @@ void main() {
         s = s.replaceRange(i, i, signing);
         s = s.replaceFirst(
           'signingConfig = signingConfigs.getByName("debug")',
-          'signingConfig = if (System.getenv("STICKERLAB_KEYSTORE") != null) signingConfigs.getByName("release") else signingConfigs.getByName("debug")',
+          'signingConfig = if (System.getenv("STICKERLAB_KEYSTORE") != null) signingConfigs.getByName("release") else signingConfigs.getByName("debug")\n'
+              '            // Sin minificar el código Java/Kotlin: ML Kit y Google Play services\n'
+              '            // usan reflexión y R8 los rompe (NullPointerException al quitar fondo).\n'
+              '            isMinifyEnabled = false\n'
+              '            isShrinkResources = false',
         );
         kts.writeAsStringSync(s);
         stdout.writeln('✔ android/app/build.gradle.kts: firma de release');
