@@ -114,7 +114,8 @@ jobs:
   publicar:
     name: Publicar descargas
     needs: [android, ios]
-    if: ${{ !cancelled() }}
+    # Solo si el APK salió bien: si no, la app avisaría de una versión que no existe.
+    if: ${{ !cancelled() && needs.android.result == 'success' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
