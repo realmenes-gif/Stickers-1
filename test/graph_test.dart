@@ -22,8 +22,8 @@ void main() {
 
   for (final shape in CropShape.values) {
     for (final style in OutlineStyle.values) {
-      for (final withText in [false, true]) {
-        test('recorte $shape, borde $style, texto $withText', () {
+      for (final (withText, inside) in [(false, false), (true, false), (false, true)]) {
+        test('recorte $shape, borde $style, texto $withText, por dentro $inside', () {
           final s = EditSpec(source: video, isImage: false, duration: 3, hasAudio: false, width: 640, height: 360)
             ..start = 0.5
             ..end = 2
@@ -31,7 +31,8 @@ void main() {
             ..cropShape = shape
             ..borderStyle = style
             ..borderColor = Colors.red
-            ..borderWidth = 14;
+            ..borderWidth = 14
+            ..borderInside = inside;
           if (shape == CropShape.square || shape == CropShape.circle) {
             s
               ..cropX = 0.2
@@ -51,7 +52,7 @@ void main() {
           final masked = shape == CropShape.circle || shape == CropShape.free;
           final textIndex = withText ? (masked ? 2 : 1) : -1;
           final (graph, label) = Media.graphForTest(s, maskIndex: masked ? 1 : -1, textIndex: textIndex);
-          final out = '${dir.path}/o_${shape.name}_${style.name}_$withText.png';
+          final out = '${dir.path}/o_${shape.name}_${style.name}_${withText}_$inside.png';
           final r = Process.runSync('ffmpeg', [
             '-v', 'error', '-y', '-ss', '0.5', '-t', '1', '-i', video,
             if (masked) ...['-i', mask],

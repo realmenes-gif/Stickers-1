@@ -595,6 +595,24 @@ class _EditorScreenState extends State<EditorScreen> {
                   },
                 ),
             ]),
+            if (s.borderCanBeInside) ...[
+              const SizedBox(height: 14),
+              PillTabs<bool>(
+                items: const [(false, 'Por fuera'), (true, 'Por dentro')],
+                value: s.borderInside,
+                onChanged: (v) {
+                  setState(() => s.borderInside = v);
+                  _schedulePreview();
+                },
+              ),
+              const SizedBox(height: 6),
+              Text(
+                s.borderInside
+                    ? 'La imagen queda del mismo tamaño y el borde se pinta sobre la orilla.'
+                    : 'El borde va alrededor y no tapa nada; la imagen se achica un poco para que quepa.',
+                style: TextStyle(fontSize: 12, color: c.muted),
+              ),
+            ],
             if (s.borderStyle != OutlineStyle.none) ...[
               const SizedBox(height: 14),
               Text('Color', style: TextStyle(fontSize: 13, color: c.muted)),

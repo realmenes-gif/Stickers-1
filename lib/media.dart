@@ -127,6 +127,11 @@ class EditSpec {
   OutlineStyle borderStyle = OutlineStyle.none;
   Color borderColor = Colors.white;
   double borderWidth = 12; // píxeles sobre 512
+  /// true = el borde va por dentro de la silueta (la imagen mantiene su tamaño
+  /// y el borde tapa la orilla); false = por fuera (la imagen se achica un poco).
+  bool borderInside = false;
+
+  bool get borderCanBeInside => borderStyle == OutlineStyle.solid || borderStyle == OutlineStyle.double;
 
   AudioMode audioMode = AudioMode.none;
   String? audioSource; // m4a normalizado (archivo importado o grabación)
@@ -358,6 +363,7 @@ class Media {
   /// Lugar que se deja alrededor para que el borde no quede cortado.
   static int _borderMargin(EditSpec s) {
     final r = s.borderWidth;
+    if (s.borderInside && s.borderCanBeInside) return 3;
     switch (s.borderStyle) {
       case OutlineStyle.none:
         return 0;
@@ -381,9 +387,33 @@ class Media {
         '[${id}k][${id}m]alphamerge[$id]';
   }
 
+  /// Silueta achicada [sigma] (gblur + umbral alto = erosión redondeada).
+  static String _eroded(String src, String id, double sigma) =>
+      '[$src]format=rgba,alphaextract,gblur=sigma=${sigma.toStringAsFixed(2)},lut=c0=\'clip((val-238)*16,0,255)\'[$id]';
+
+  static String _colored(String src, String id, Color color, String alpha) =>
+      '[$src]drawbox=x=0:y=0:w=iw:h=ih:color=${_hex(color)}:t=fill,format=rgb24[${id}k];[${id}k][$alpha]alphamerge[$id]';
+
+  /// Borde por dentro: franja entre la silueta y la silueta achicada, encima de la imagen.
+  static String _insideBorder(EditSpec s, String input, String output) {
+    final r = s.borderWidth;
+    if (s.borderStyle == OutlineStyle.solid) {
+      return '${input}split=4[bo][ia][ib][ic];[ia]format=rgba,alphaextract[iao];${_eroded('ib', 'ie1', r / 1.5)};'
+          '[iao][ie1]blend=all_mode=subtract[im1];${_colored('ic', 'il1', s.borderColor, 'im1')};'
+          '[bo][il1]overlay=format=auto$output';
+    }
+    final inner = s.borderColor.computeLuminance() > 0.8 ? Colors.black : Colors.white;
+    return '${input}split=5[bo][ia][ib][ic][id];[ia]format=rgba,alphaextract[iao];'
+        '${_eroded('ib', 'ie1x', r / 1.5)};[ie1x]split[ie1][ie1b];${_eroded('ic', 'ie2', r * 1.45 / 1.5)};'
+        '[iao][ie1]blend=all_mode=subtract[im1];[ie1b][ie2]blend=all_mode=subtract[im2];[id]split[ix1][ix2];'
+        '${_colored('ix1', 'il1', s.borderColor, 'im1')};${_colored('ix2', 'il2', inner, 'im2')};'
+        '[bo][il1]overlay=format=auto[it1];[it1][il2]overlay=format=auto$output';
+  }
+
   static String _border(EditSpec s, String input, String output) {
     final r = s.borderWidth;
     const hard = 'clip((val-4)*48,0,255)';
+    if (s.borderInside && s.borderCanBeInside) return _insideBorder(s, input, output);
     switch (s.borderStyle) {
       case OutlineStyle.none:
         return '';
