@@ -4,7 +4,7 @@ publish_to: 'none'
 version: 0.1.0+1
 
 environment:
-  sdk: ^3.9.0
+  sdk: ^3.10.0
   flutter: ">=3.41.0"
 
 dependencies:
@@ -18,6 +18,8 @@ dependencies:
   video_player: ^2.14.1
   audioplayers: ^6.8.1
   path_provider: ^2.1.6
+  # GrabCut para «Mejorar con lo marcado» y el contorno automático de logos.
+  opencv_dart: ^2.3.3
 
 dev_dependencies:
   flutter_test:
