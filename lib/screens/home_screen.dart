@@ -5,6 +5,7 @@ import 'package:image_picker/image_picker.dart';
 import '../media.dart';
 import '../models.dart';
 import '../theme.dart';
+import '../updates.dart';
 import '../widgets.dart';
 import 'editor_screen.dart';
 import 'pack_screen.dart';
@@ -100,6 +101,7 @@ class HomeScreen extends StatelessWidget {
             return ListView(
               padding: const EdgeInsets.fromLTRB(20, 16, 20, 32),
               children: [
+                const UpdateBanner(),
                 Row(
                   children: [
                     Expanded(
@@ -149,6 +151,8 @@ class HomeScreen extends StatelessWidget {
                   _PackCard(pack: p),
                   const SizedBox(height: 12),
                 ],
+                const SizedBox(height: 12),
+                Text('Versión $appVersion', textAlign: TextAlign.center, style: TextStyle(fontSize: 12, color: c.muted)),
               ],
             );
           },
@@ -298,7 +302,7 @@ class _PackCard extends StatelessWidget {
                   Container(
                     padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
                     decoration: BoxDecoration(color: c.chip, borderRadius: BorderRadius.circular(999)),
-                    child: Text(pack.hasSound ? 'Con sonido' : 'Animado',
+                    child: Text(pack.hasPendingChanges ? 'Por actualizar' : (pack.hasSound ? 'Con sonido' : 'Animado'),
                         style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: c.chipText)),
                   ),
                 ],

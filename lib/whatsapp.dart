@@ -6,7 +6,7 @@ import 'package:flutter/services.dart';
 
 import 'models.dart';
 
-enum SendStatus { added, updated, sent, cancelled, notInstalled, tooFew, error }
+enum SendStatus { added, updated, sent, sentUpdate, cancelled, notInstalled, tooFew, error }
 
 class SendResult {
   SendResult(this.status, [this.detail]);
@@ -18,9 +18,11 @@ class SendResult {
       case SendStatus.added:
         return 'Listo: «${p.name}» ya está en tus stickers de WhatsApp.';
       case SendStatus.updated:
-        return 'Listo: «${p.name}» se actualizó en WhatsApp. Puede tardar unos segundos en aparecer.';
+        return 'Listo: «${p.name}» se actualizó. Abrí WhatsApp y los stickers nuevos aparecen en el mismo paquete (puede tardar unos segundos).';
       case SendStatus.sent:
         return 'Abrimos WhatsApp para agregar «${p.name}».';
+      case SendStatus.sentUpdate:
+        return 'Abrimos WhatsApp para actualizar «${p.name}» con los stickers nuevos.';
       case SendStatus.cancelled:
         return 'No se agregó el paquete.';
       case SendStatus.notInstalled:
@@ -52,21 +54,46 @@ class WhatsAppStickers {
         return SendResult(SendStatus.error, '$failed sticker${failed == 1 ? '' : 's'} no se pudo preparar. Quitalo y volvé a crearlo');
       }
       if (!p.readyForWhatsApp) return SendResult(SendStatus.tooFew);
+      SendResult result;
       if (Platform.isAndroid) {
-        final added = await _channel.invokeMethod<bool>('isPackAdded', {'identifier': p.id}) ?? false;
-        if (added) return SendResult(SendStatus.updated);
-        final r = await _channel.invokeMethod<String>('addPack', {'identifier': p.id, 'name': p.name}) ?? 'error';
-        return _parse(r);
-      }
-      if (Platform.isIOS) {
+        final added = await isAdded(p);
+        if (added) {
+          // Ya estaba: WhatsApp lo vuelve a leer porque cambió image_data_version.
+          await _channel.invokeMethod<void>('notifyChanged', {'identifier': p.id});
+          result = SendResult(SendStatus.updated);
+        } else {
+          final r = await _channel.invokeMethod<String>('addPack', {'identifier': p.id, 'name': p.name}) ?? 'error';
+          result = _parse(r);
+        }
+      } else if (Platform.isIOS) {
+        // En iPhone se manda otra vez completo; WhatsApp reemplaza el paquete del mismo identificador.
         final json = await _iosPayload(p);
         final r = await _channel.invokeMethod<String>('sendToWhatsApp', {'json': json}) ?? 'error';
-        return _parse(r);
+        result = _parse(r);
+        if (result.status == SendStatus.sent && p.sentToWhatsApp) result = SendResult(SendStatus.sentUpdate);
+      } else {
+        return SendResult(SendStatus.error, 'plataforma no soportada');
       }
-      return SendResult(SendStatus.error, 'plataforma no soportada');
+      if ({SendStatus.added, SendStatus.updated, SendStatus.sent, SendStatus.sentUpdate}.contains(result.status)) {
+        await Library.instance.markSent(p);
+      }
+      return result;
     } on PlatformException catch (e) {
       return SendResult(SendStatus.error, e.message);
     }
+  }
+
+  /// En Android pregunta a WhatsApp si ya tiene el paquete; en iPhone no se
+  /// puede preguntar, así que se usa lo que recuerda la app.
+  static Future<bool> isAdded(StickerPack p) async {
+    if (Platform.isAndroid) {
+      try {
+        return await _channel.invokeMethod<bool>('isPackAdded', {'identifier': p.id}) ?? p.sentToWhatsApp;
+      } on PlatformException {
+        return p.sentToWhatsApp;
+      }
+    }
+    return p.sentToWhatsApp;
   }
 
   static SendResult _parse(String r) {

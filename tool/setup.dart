@@ -40,6 +40,42 @@ void main() {
     changed = true;
   }
 
+  // Android: firma fija para poder instalar cada APK nuevo encima del anterior.
+  // Usa la llave solo si existe STICKERLAB_KEYSTORE (en GitHub sale del secreto).
+  final kts = File('android/app/build.gradle.kts');
+  if (kts.existsSync()) {
+    var s = kts.readAsStringSync();
+    if (!s.contains('STICKERLAB_KEYSTORE')) {
+      const signing = '''
+    signingConfigs {
+        create("release") {
+            val ks = System.getenv("STICKERLAB_KEYSTORE")
+            if (ks != null) {
+                storeFile = file(ks)
+                storePassword = System.getenv("STICKERLAB_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("STICKERLAB_KEY_ALIAS") ?: "stickerlab"
+                keyPassword = System.getenv("STICKERLAB_KEYSTORE_PASSWORD")
+            }
+        }
+    }
+
+''';
+      final i = s.indexOf('    buildTypes {');
+      if (i >= 0) {
+        s = s.replaceRange(i, i, signing);
+        s = s.replaceFirst(
+          'signingConfig = signingConfigs.getByName("debug")',
+          'signingConfig = if (System.getenv("STICKERLAB_KEYSTORE") != null) signingConfigs.getByName("release") else signingConfigs.getByName("debug")',
+        );
+        kts.writeAsStringSync(s);
+        stdout.writeln('✔ android/app/build.gradle.kts: firma de release');
+        changed = true;
+      } else {
+        stdout.writeln('⚠ No encontré buildTypes en build.gradle.kts: revisá la firma a mano.');
+      }
+    }
+  }
+
   final podfile = File('ios/Podfile');
   if (podfile.existsSync()) {
     final s = podfile.readAsStringSync();

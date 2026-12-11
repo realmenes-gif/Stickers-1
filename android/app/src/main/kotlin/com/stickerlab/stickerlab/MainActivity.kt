@@ -36,6 +36,14 @@ class MainActivity : FlutterActivity() {
                     val id = call.argument<String>("identifier") ?: ""
                     result.success(isPackAdded(id))
                 }
+                "notifyChanged" -> {
+                    val id = call.argument<String>("identifier") ?: ""
+                    val authority = StickerContentProvider.authorityFor(packageName)
+                    contentResolver.notifyChange(Uri.parse("content://$authority/metadata"), null)
+                    contentResolver.notifyChange(Uri.parse("content://$authority/metadata/$id"), null)
+                    contentResolver.notifyChange(Uri.parse("content://$authority/stickers/$id"), null)
+                    result.success(null)
+                }
                 "addPack" -> {
                     val id = call.argument<String>("identifier") ?: ""
                     val name = call.argument<String>("name") ?: ""
@@ -46,6 +54,14 @@ class MainActivity : FlutterActivity() {
         }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "stickerlab/tools").setMethodCallHandler { call, result ->
             when (call.method) {
+                "openUrl" -> {
+                    try {
+                        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(call.argument<String>("url") ?: "")))
+                        result.success(null)
+                    } catch (e: ActivityNotFoundException) {
+                        result.error("no_browser", e.message, null)
+                    }
+                }
                 "removeBackground" -> removeBackground(
                     call.argument<String>("path") ?: "",
                     call.argument<String>("out") ?: "",

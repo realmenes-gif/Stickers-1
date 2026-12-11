@@ -36,6 +36,12 @@ import Vision
     if let registrar = self.registrar(forPlugin: "StickerLabTools") {
       let tools = FlutterMethodChannel(name: "stickerlab/tools", binaryMessenger: registrar.messenger())
       tools.setMethodCallHandler { [weak self] call, result in
+        if call.method == "openUrl",
+           let args = call.arguments as? [String: Any],
+           let s = args["url"] as? String, let url = URL(string: s) {
+          UIApplication.shared.open(url, options: [:]) { _ in result(nil) }
+          return
+        }
         guard call.method == "removeBackground",
               let args = call.arguments as? [String: Any],
               let path = args["path"] as? String,

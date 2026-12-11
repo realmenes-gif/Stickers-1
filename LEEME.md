@@ -57,6 +57,15 @@ Para revisar los paquetes en WhatsApp, el teléfono tiene que tener WhatsApp o W
 
 Si la vas a publicar: Apple suele rechazar apps que **solo** exportan stickers. Esta app tiene editor, grabación y organización, y eso ayuda. Antes de publicar, cambiá el `--org` por el de tu empresa y poné el nombre final.
 
+## Actualizaciones
+
+- Cada vez que se sube un cambio a `main`, GitHub compila y publica en «Última versión» el APK, el IPA y `version.json`.
+- La app revisa `version.json` al abrir. Si hay una versión más nueva, muestra un aviso con el botón «Descargar».
+- En Android, el APK nuevo se instala **encima** del anterior y no borra los stickers. Para eso, todos los APK se firman con la misma llave, que vive en dos secretos del repositorio (Settings → Secrets and variables → Actions):
+  - `ANDROID_KEYSTORE_BASE64`: la llave `stickerlab-release.jks` en base64.
+  - `ANDROID_KEYSTORE_PASSWORD`: su contraseña.
+- **No pierdas esa llave.** Sin ella no se pueden sacar actualizaciones que se instalen encima, y habría que desinstalar.
+
 ## Estructura
 
 ```

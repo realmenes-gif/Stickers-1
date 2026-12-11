@@ -57,6 +57,7 @@ class StickerPack {
     required this.publisher,
     this.tray,
     this.imageDataVersion = 1,
+    this.sentVersion = 0,
     List<String>? groups,
     List<StickerItem>? stickers,
   })  : groups = groups ?? [],
@@ -67,10 +68,13 @@ class StickerPack {
   String publisher; // autor
   String? tray; // tray.png
   int imageDataVersion; // se sube cada vez que cambia, para que WhatsApp lo refresque
+  int sentVersion; // imageDataVersion la última vez que se mandó a WhatsApp (0 = nunca)
   List<String> groups;
   List<StickerItem> stickers;
 
   bool get hasSound => stickers.any((s) => s.audio != null);
+  bool get sentToWhatsApp => sentVersion > 0;
+  bool get hasPendingChanges => sentToWhatsApp && sentVersion != imageDataVersion;
   bool get readyForWhatsApp => stickers.length >= WaLimits.minStickersPerPack && tray != null;
   int get missing => (WaLimits.minStickersPerPack - stickers.length).clamp(0, WaLimits.minStickersPerPack);
 
@@ -80,6 +84,7 @@ class StickerPack {
         'publisher': publisher,
         'tray': tray,
         'imageDataVersion': imageDataVersion,
+        'sentVersion': sentVersion,
         'groups': groups,
         'stickers': stickers.map((s) => s.toJson()).toList(),
       };
@@ -90,6 +95,7 @@ class StickerPack {
         publisher: (j['publisher'] as String?) ?? '',
         tray: j['tray'] as String?,
         imageDataVersion: (j['imageDataVersion'] as int?) ?? 1,
+        sentVersion: (j['sentVersion'] as int?) ?? 0,
         groups: (j['groups'] as List? ?? const []).cast<String>(),
         stickers: (j['stickers'] as List? ?? const [])
             .map((e) => StickerItem.fromJson(Map<String, dynamic>.from(e as Map)))
@@ -289,6 +295,11 @@ class Library extends ChangeNotifier {
       await save();
     }
     return failed;
+  }
+
+  Future<void> markSent(StickerPack p) async {
+    p.sentVersion = p.imageDataVersion;
+    await save();
   }
 
   Future<void> deletePack(StickerPack p) async {

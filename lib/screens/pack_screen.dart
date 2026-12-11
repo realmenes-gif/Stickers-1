@@ -24,6 +24,7 @@ class _PackScreenState extends State<PackScreen> {
   final Set<String> _selected = {};
   String? _group; // null = todos
   bool _sending = false;
+  bool _inWhatsApp = false; // el paquete ya está agregado en WhatsApp
 
   StickerPack? get pack => lib.byId(widget.packId);
 
@@ -32,6 +33,13 @@ class _PackScreenState extends State<PackScreen> {
     super.initState();
     _name = TextEditingController(text: pack?.name ?? '');
     _author = TextEditingController(text: pack?.publisher ?? '');
+    final p = pack;
+    if (p != null) {
+      _inWhatsApp = p.sentToWhatsApp;
+      WhatsAppStickers.isAdded(p).then((v) {
+        if (mounted) setState(() => _inWhatsApp = v);
+      });
+    }
   }
 
   @override
@@ -60,7 +68,10 @@ class _PackScreenState extends State<PackScreen> {
     setState(() => _sending = true);
     final r = await WhatsAppStickers.sendPack(p);
     if (!mounted) return;
-    setState(() => _sending = false);
+    setState(() {
+      _sending = false;
+      if (p.sentToWhatsApp) _inWhatsApp = true;
+    });
     showMessage(context, r.message(p));
   }
 
@@ -309,16 +320,20 @@ class _PackScreenState extends State<PackScreen> {
                   padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
                   child: FilledButton.icon(
                     onPressed: _sending ? null : _send,
-                    icon: const Icon(Icons.send_rounded),
-                    label: const Text('Enviar paquete a WhatsApp'),
+                    icon: Icon(_inWhatsApp ? Icons.sync_rounded : Icons.send_rounded),
+                    label: Text(_inWhatsApp ? 'Actualizar paquete en WhatsApp' : 'Enviar paquete a WhatsApp'),
                   ),
                 ),
                 Padding(
                   padding: const EdgeInsets.fromLTRB(20, 0, 20, 14),
                   child: Text(
-                    p.readyForWhatsApp
-                        ? 'Los grupos son para ordenar en la app; en WhatsApp se ve el paquete completo.'
-                        : 'WhatsApp pide al menos ${WaLimits.minStickersPerPack} stickers. Te faltan ${p.missing}.',
+                    !p.readyForWhatsApp
+                        ? 'WhatsApp pide al menos ${WaLimits.minStickersPerPack} stickers. Te faltan ${p.missing}.'
+                        : (_inWhatsApp && p.hasPendingChanges)
+                            ? 'Hay cambios que todavía no están en WhatsApp. Tocá «Actualizar».'
+                            : _inWhatsApp
+                                ? 'Ya está en WhatsApp. Si agregás stickers, se actualiza el mismo paquete.'
+                                : 'Los grupos son para ordenar en la app; en WhatsApp se ve el paquete completo.',
                     textAlign: TextAlign.center,
                     style: TextStyle(fontSize: 12, color: c.muted),
                   ),

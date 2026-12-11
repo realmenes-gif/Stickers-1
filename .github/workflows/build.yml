@@ -40,8 +40,26 @@ jobs:
       - name: Pruebas
         run: flutter test
 
+      - name: Llave de firma
+        env:
+          KS: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$KS" ]; then
+            echo "$KS" | base64 -d > "$RUNNER_TEMP/stickerlab.jks"
+            echo "STICKERLAB_KEYSTORE=$RUNNER_TEMP/stickerlab.jks" >> "$GITHUB_ENV"
+          else
+            echo "::warning::Falta el secreto ANDROID_KEYSTORE_BASE64: el APK sale con una llave temporal y no se puede instalar encima de la versión anterior."
+          fi
+
       - name: Compilar APK
-        run: flutter build apk --release --split-per-abi
+        env:
+          STICKERLAB_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          STICKERLAB_KEY_ALIAS: stickerlab
+        run: >
+          flutter build apk --release --split-per-abi
+          --build-name=0.1.${{ github.run_number }}
+          --build-number=${{ github.run_number }}
+          --dart-define=BUILD_NUMBER=${{ github.run_number }}
 
       - name: Renombrar
         run: |
@@ -74,7 +92,11 @@ jobs:
           dart run tool/setup.dart
 
       - name: Compilar (sin firma)
-        run: flutter build ios --release --no-codesign
+        run: >
+          flutter build ios --release --no-codesign
+          --build-name=0.1.${{ github.run_number }}
+          --build-number=${{ github.run_number }}
+          --dart-define=BUILD_NUMBER=${{ github.run_number }}
 
       - name: Empaquetar IPA
         run: |
@@ -103,11 +125,16 @@ jobs:
         with:
           name: StickerLab-ios
           path: out
+      - name: Datos de la versión (la app los lee para avisar que hay actualización)
+        run: |
+          mkdir -p out
+          printf '{"build": %s, "version": "0.1.%s"}\n' "${{ github.run_number }}" "${{ github.run_number }}" > out/version.json
+
       - name: Publicar en «Última versión»
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ultima
-          name: Última versión
+          name: Última versión (0.1.${{ github.run_number }})
           prerelease: true
           fail_on_unmatched_files: false
           body: |
@@ -117,3 +144,4 @@ jobs:
           files: |
             out/*.apk
             out/*.ipa
+            out/version.json
