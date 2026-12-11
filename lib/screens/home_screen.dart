@@ -1,9 +1,12 @@
+import 'dart:io';
+
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 
 import '../media.dart';
 import '../models.dart';
+import '../projects.dart';
 import '../theme.dart';
 import '../updates.dart';
 import '../widgets.dart';
@@ -34,7 +37,8 @@ class HomeScreen extends StatelessWidget {
       ),
     );
     try {
-      final spec = await Media.prepareSource(path);
+      // Los WebP (como los stickers de WhatsApp) pueden ser animados: se leen aparte.
+      final spec = path.toLowerCase().endsWith('.webp') ? await Projects.fromWebp(path) : await Media.prepareSource(path);
       if (!context.mounted) return;
       Navigator.of(context).pop();
       Navigator.of(context).push(MaterialPageRoute(builder: (_) => EditorScreen(spec: spec)));
@@ -83,6 +87,33 @@ class HomeScreen extends StatelessWidget {
     return x?.path;
   }
 
+  /// Editar un sticker de WhatsApp (o cualquier .webp). En Android, WhatsApp los
+  /// guarda en Android/media/com.whatsapp/WhatsApp/Media/WhatsApp Stickers.
+  static Future<void> _editWhatsAppSticker(BuildContext context) async {
+    final go = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Editar un sticker'),
+        content: Text(
+          Platform.isAndroid
+              ? 'Elegí el sticker (.webp). Los que recibiste en WhatsApp están en:\n\n'
+                  'Android › media › com.whatsapp › WhatsApp › Media › WhatsApp Stickers\n\n'
+                  'Si no ves la carpeta, en el selector tocá ⋮ y «Mostrar almacenamiento interno».'
+              : 'Elegí el sticker (.webp) desde Archivos. Para los de WhatsApp, primero guardalos o compartilos como archivo.',
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancelar')),
+          TextButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Elegir sticker')),
+        ],
+      ),
+    );
+    if (go != true || !context.mounted) return;
+    await startFrom(context, () async {
+      final f = await FilePicker.pickFile(type: FileType.any);
+      return f?.path;
+    });
+  }
+
   /// Archivo: cualquier archivo del teléfono (AVI, MKV, GIF, PNG, HEIC…). FFmpeg decide si lo puede leer.
   static Future<String?> _pickAnyFile() async {
     final f = await FilePicker.pickFile(type: FileType.any);
@@ -126,6 +157,8 @@ class HomeScreen extends StatelessWidget {
                     _SourceButton(icon: Icons.photo_camera_outlined, label: 'Cámara', onTap: () => startFrom(context, () => _pickCamera(context))),
                     const SizedBox(width: 10),
                     _SourceButton(icon: Icons.folder_open_outlined, label: 'Archivo', onTap: () => startFrom(context, _pickAnyFile)),
+                    const SizedBox(width: 10),
+                    _SourceButton(icon: Icons.emoji_emotions_outlined, label: 'Sticker', onTap: () => _editWhatsAppSticker(context)),
                   ],
                 ),
                 const SizedBox(height: 26),

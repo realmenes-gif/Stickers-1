@@ -38,7 +38,20 @@ class _ExportScreenState extends State<ExportScreen> {
   @override
   void initState() {
     super.initState();
-    if (lib.packs.isNotEmpty) _selectPack(lib.packs.last);
+    final editingPack = widget.spec.replacePackId == null ? null : lib.byId(widget.spec.replacePackId!);
+    if (editingPack != null) {
+      // Editando un sticker guardado: mismo paquete, grupo y emojis.
+      _selectPack(editingPack);
+      final old = editingPack.stickers.where((x) => x.id == widget.spec.replaceStickerId).firstOrNull;
+      if (old != null) {
+        _group = old.group.isEmpty ? _group : old.group;
+        _emojis
+          ..clear()
+          ..addAll(old.emojis);
+      }
+    } else if (lib.packs.isNotEmpty) {
+      _selectPack(lib.packs.last);
+    }
     _render();
   }
 
@@ -104,7 +117,11 @@ class _ExportScreenState extends State<ExportScreen> {
     setState(() => _sending = true);
     try {
       if (_author.text.trim() != pack.publisher) await lib.updatePackInfo(pack, publisher: _author.text);
-      await lib.addSticker(pack, r, emojis: _emojis.toList(), group: _group, loopAudio: widget.spec.loopAudio);
+      // Si se edita un sticker y se deja en su mismo paquete, se reemplaza; si se
+      // elige otro paquete, se agrega como sticker nuevo allá.
+      final replaceId = pack.id == widget.spec.replacePackId ? widget.spec.replaceStickerId : null;
+      await lib.addSticker(pack, r,
+          emojis: _emojis.toList(), group: _group, loopAudio: widget.spec.loopAudio, spec: widget.spec, replaceId: replaceId);
 
       String msg;
       if (pack.readyForWhatsApp) {
@@ -236,7 +253,7 @@ class _ExportScreenState extends State<ExportScreen> {
                 icon: _sending
                     ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2, color: ink))
                     : const Icon(Icons.send_rounded),
-                label: const Text('Enviar a WhatsApp'),
+                label: Text(widget.spec.replaceStickerId != null ? 'Guardar cambios y enviar' : 'Enviar a WhatsApp'),
               ),
             ),
             Padding(

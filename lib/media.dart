@@ -101,6 +101,13 @@ class EditSpec {
   /// Cambia si se quita el fondo de una foto; [originalSource] guarda la de antes.
   String source;
   String? originalSource;
+  /// Copia con transparencia para crear el sticker (stickers WebP animados).
+  /// Si es null se usa [source].
+  String? renderSource;
+
+  /// Si se está editando un sticker guardado: dónde está, para reemplazarlo.
+  String? replacePackId;
+  String? replaceStickerId;
   final bool isImage;
   final double duration;
   final bool hasAudio;
@@ -160,6 +167,8 @@ class Media {
     await d.create(recursive: true);
     return d;
   }
+
+  static Future<bool> runFfmpeg(List<String> args) => _run(args);
 
   static Future<bool> _run(List<String> args) async {
     final session = await FFmpegKit.executeWithArguments(args);
@@ -307,7 +316,7 @@ class Media {
     if (s.isImage) {
       return forThumb ? ['-i', s.source] : ['-loop', '1', '-t', '1', '-i', s.source];
     }
-    return ['-ss', _n(s.start), '-t', _n(s.end - s.start), '-i', s.source];
+    return ['-ss', _n(s.start), '-t', _n(s.end - s.start), '-i', s.renderSource ?? s.source];
   }
 
   static String _cropFilter(EditSpec s) {

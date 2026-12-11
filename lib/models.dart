@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 
 import 'media.dart';
+import 'projects.dart';
 
 class StickerItem {
   StickerItem({
@@ -16,6 +17,7 @@ class StickerItem {
     required this.group,
     this.loopAudio = true,
     this.seconds = 0,
+    this.project,
   });
 
   final String id;
@@ -26,6 +28,11 @@ class StickerItem {
   String group;
   bool loopAudio;
   double seconds;
+  /// Ajustes y archivos originales para volver a editarlo (ver projects.dart).
+  Map<String, dynamic>? project;
+
+  /// Todos los archivos del sticker dentro de la carpeta del paquete.
+  List<String> get allFiles => [file, thumb, if (audio != null) audio!, ...Projects.filesOf(project)];
 
   Map<String, dynamic> toJson() => {
         'id': id,
@@ -36,6 +43,7 @@ class StickerItem {
         'group': group,
         'loopAudio': loopAudio,
         'seconds': seconds,
+        'project': project,
       };
 
   factory StickerItem.fromJson(Map<String, dynamic> j) => StickerItem(
@@ -47,6 +55,7 @@ class StickerItem {
         group: (j['group'] as String?) ?? '',
         loopAudio: (j['loopAudio'] as bool?) ?? true,
         seconds: ((j['seconds'] as num?) ?? 0).toDouble(),
+        project: j['project'] == null ? null : Map<String, dynamic>.from(j['project'] as Map),
       );
 }
 
@@ -186,8 +195,10 @@ class Library extends ChangeNotifier {
     await save();
   }
 
-  Future<StickerItem> addSticker(StickerPack p, RenderResult r, {required List<String> emojis, required String group, required bool loopAudio}) async {
-    if (p.stickers.length >= WaLimits.maxStickersPerPack) {
+  Future<StickerItem> addSticker(StickerPack p, RenderResult r,
+      {required List<String> emojis, required String group, required bool loopAudio, EditSpec? spec, String? replaceId}) async {
+    final replacing = replaceId == null ? null : p.stickers.where((x) => x.id == replaceId).firstOrNull;
+    if (replacing == null && p.stickers.length >= WaLimits.maxStickersPerPack) {
       throw MediaException('Este paquete ya tiene ${WaLimits.maxStickersPerPack} stickers, el máximo de WhatsApp. Elegí otro paquete.');
     }
     final dir = packDir(p);
@@ -211,7 +222,25 @@ class Library extends ChangeNotifier {
       loopAudio: loopAudio,
       seconds: r.seconds,
     );
-    p.stickers.add(item);
+    if (spec != null) {
+      try {
+        item.project = await Projects.save(spec, dir, id, finalAudio: r.audio);
+      } catch (e) {
+        debugPrint('No se pudo guardar el proyecto: $e');
+      }
+    }
+    if (replacing != null) {
+      // Mismo lugar en el paquete; se borran los archivos del sticker anterior.
+      final index = p.stickers.indexOf(replacing);
+      p.stickers[index] = item;
+      for (final name in replacing.allFiles) {
+        final f = fileOf(p, name);
+        if (await f.exists()) await f.delete();
+      }
+      if (index == 0) await _refreshTray(p);
+    } else {
+      p.stickers.add(item);
+    }
     if (p.tray == null) await _refreshTray(p);
     p.imageDataVersion++;
     await save();
@@ -230,7 +259,7 @@ class Library extends ChangeNotifier {
   Future<void> removeStickers(StickerPack p, Set<String> ids) async {
     final firstBefore = p.stickers.isEmpty ? null : p.stickers.first.id;
     for (final s in p.stickers.where((s) => ids.contains(s.id)).toList()) {
-      for (final name in [s.file, s.thumb, if (s.audio != null) s.audio!]) {
+      for (final name in s.allFiles) {
         final f = fileOf(p, name);
         if (await f.exists()) await f.delete();
       }
@@ -257,7 +286,7 @@ class Library extends ChangeNotifier {
     final firstBefore = from.stickers.isEmpty ? null : from.stickers.first.id;
     await packDir(to).create(recursive: true);
     for (final s in from.stickers.where((s) => ids.contains(s.id)).toList()) {
-      for (final name in [s.file, s.thumb, if (s.audio != null) s.audio!]) {
+      for (final name in s.allFiles) {
         final f = fileOf(from, name);
         if (await f.exists()) await f.rename(fileOf(to, name).path);
       }

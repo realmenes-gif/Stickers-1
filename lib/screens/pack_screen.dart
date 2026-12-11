@@ -2,6 +2,8 @@ import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/material.dart';
 
 import '../media.dart';
+import '../projects.dart';
+import 'editor_screen.dart';
 import '../models.dart';
 import '../theme.dart';
 import '../whatsapp.dart';
@@ -438,6 +440,32 @@ class _StickerSheetState extends State<_StickerSheet> {
     super.dispose();
   }
 
+  bool _opening = false;
+
+  /// Abre el editor con el proyecto guardado (o con el sticker terminado si es viejo).
+  Future<void> _edit() async {
+    setState(() => _opening = true);
+    final lib = Library.instance;
+    final p = widget.pack, st = widget.sticker;
+    try {
+      final spec = st.project != null
+          ? await Projects.open(st.project!, lib.packDir(p))
+          : await Projects.fromWebp(lib.fileOf(p, st.file).path);
+      spec
+        ..replacePackId = p.id
+        ..replaceStickerId = st.id;
+      if (!mounted) return;
+      final nav = Navigator.of(context);
+      nav.pop();
+      nav.push(MaterialPageRoute(builder: (_) => EditorScreen(spec: spec)));
+    } catch (e) {
+      if (mounted) {
+        setState(() => _opening = false);
+        showMessage(context, e.toString());
+      }
+    }
+  }
+
   Future<void> _play() async {
     final a = widget.sticker.audio;
     if (a == null) return;
@@ -469,6 +497,19 @@ class _StickerSheetState extends State<_StickerSheet> {
                 icon: const Icon(Icons.volume_up_rounded),
                 label: const Text('Escuchar sonido'),
               ),
+            ],
+            const SizedBox(height: 16),
+            FilledButton.icon(
+              onPressed: _opening ? null : _edit,
+              icon: _opening
+                  ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2))
+                  : const Icon(Icons.edit_rounded),
+              label: const Text('Editar sticker'),
+            ),
+            if (s.project == null) ...[
+              const SizedBox(height: 6),
+              Text('Se edita sobre el sticker terminado (lo hiciste con una versión anterior).',
+                  textAlign: TextAlign.center, style: TextStyle(fontSize: 12, color: c.muted)),
             ],
           ],
         ),
