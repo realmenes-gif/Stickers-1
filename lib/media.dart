@@ -309,6 +309,39 @@ class Media {
     if (s.cropShape == CropShape.none) return '';
     if (s.cropShape == CropShape.free && (!s.hasMask || s.maskBounds == null)) return '';
     final box = s.cropShape == CropShape.free ? s.maskBounds! : Rect.fromLTWH(s.cropX, s.cropY, s.cropW, s.cropH);
+    if (s.width > 0 && s.height > 0) {
+      // En píxeles exactos, redondeando hacia afuera, y con un margen en el
+      // contorno para que la silueta no quede cortada recta en una orilla.
+      final pad = s.cropShape == CropShape.free ? (max(s.width, s.height) * 0.01).ceil() + 1 : 0;
+      var x0 = (box.left * s.width).floor() - pad;
+      var y0 = (box.top * s.height).floor() - pad;
+      var x1 = (box.right * s.width).ceil() + pad;
+      var y1 = (box.bottom * s.height).ceil() + pad;
+      x0 = x0.clamp(0, s.width - 2);
+      y0 = y0.clamp(0, s.height - 2);
+      x1 = x1.clamp(x0 + 2, s.width);
+      y1 = y1.clamp(y0 + 2, s.height);
+      // Ancho y alto pares (lo pide el códec); si no cabe hacia afuera, se corre el inicio.
+      if ((x1 - x0).isOdd) {
+        if (x1 < s.width) {
+          x1++;
+        } else if (x0 > 0) {
+          x0--;
+        } else {
+          x1--;
+        }
+      }
+      if ((y1 - y0).isOdd) {
+        if (y1 < s.height) {
+          y1++;
+        } else if (y0 > 0) {
+          y0--;
+        } else {
+          y1--;
+        }
+      }
+      return 'crop=${x1 - x0}:${y1 - y0}:$x0:$y0';
+    }
     final w = box.width.clamp(0.01, 1.0), h = box.height.clamp(0.01, 1.0);
     final x = box.left.clamp(0.0, 1.0 - w), y = box.top.clamp(0.0, 1.0 - h);
     return 'crop=trunc(iw*${_n(w)}/2)*2:trunc(ih*${_n(h)}/2)*2:trunc(iw*${_n(x)}):trunc(ih*${_n(y)})';
