@@ -27,14 +27,15 @@ void main() {
 
   // Android: detector de contornos de ML Kit (quitar fondo).
   const mlkit = 'com.google.android.gms:play-services-mlkit-subject-segmentation:16.0.0-beta1';
+  const playBase = 'com.google.android.gms:play-services-base:18.5.0'; // descarga del detector (ModuleInstall)
   for (final path in ['android/app/build.gradle.kts', 'android/app/build.gradle']) {
     final f = File(path);
     if (!f.existsSync()) continue;
     final s = f.readAsStringSync();
     if (s.contains('play-services-mlkit-subject-segmentation')) continue;
     final block = path.endsWith('.kts')
-        ? '\ndependencies {\n    implementation("$mlkit")\n}\n'
-        : "\ndependencies {\n    implementation '$mlkit'\n}\n";
+        ? '\ndependencies {\n    implementation("$mlkit")\n    implementation("$playBase")\n}\n'
+        : "\ndependencies {\n    implementation '$mlkit'\n    implementation '$playBase'\n}\n";
     f.writeAsStringSync(s + block);
     stdout.writeln('✔ $path: ML Kit (quitar fondo)');
     changed = true;

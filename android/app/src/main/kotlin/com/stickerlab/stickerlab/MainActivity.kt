@@ -7,12 +7,18 @@ import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import com.google.android.gms.common.api.ApiException
+import com.google.android.gms.common.moduleinstall.InstallStatusListener
+import com.google.android.gms.common.moduleinstall.ModuleInstall
+import com.google.android.gms.common.moduleinstall.ModuleInstallRequest
+import com.google.android.gms.common.moduleinstall.ModuleInstallStatusUpdate
 import com.google.mlkit.common.MlKitException
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.segmentation.subject.SubjectSegmentation
 import com.google.mlkit.vision.segmentation.subject.SubjectSegmenterOptions
 import java.io.File
 import java.io.FileOutputStream
+import java.util.concurrent.atomic.AtomicBoolean
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -72,7 +78,11 @@ class MainActivity : FlutterActivity() {
         }
     }
 
-    /** Quita el fondo con ML Kit (todo en el teléfono) y guarda un PNG transparente del mismo tamaño. */
+    /**
+     * Quita el fondo con ML Kit (todo en el teléfono) y guarda un PNG transparente
+     * del mismo tamaño. Si el detector todavía no está en el teléfono, primero lo
+     * descarga con Google Play y espera a que termine.
+     */
     private fun removeBackground(path: String, out: String, result: MethodChannel.Result) {
         val bitmap = BitmapFactory.decodeFile(path)
         if (bitmap == null) {
@@ -81,33 +91,90 @@ class MainActivity : FlutterActivity() {
         }
         val options = SubjectSegmenterOptions.Builder().enableForegroundBitmap().build()
         val segmenter = SubjectSegmentation.getClient(options)
-        segmenter.process(InputImage.fromBitmap(bitmap, 0))
-            .addOnSuccessListener { r ->
-                val fg = r.foregroundBitmap
-                if (fg == null) {
-                    result.error("empty", null, null)
-                    segmenter.close()
+        val done = AtomicBoolean(false)
+        fun fail(code: String, msg: String?) {
+            if (done.compareAndSet(false, true)) {
+                segmenter.close()
+                runOnUiThread { result.error(code, msg, null) }
+            }
+        }
+        fun succeed(value: String) {
+            if (done.compareAndSet(false, true)) {
+                segmenter.close()
+                runOnUiThread { result.success(value) }
+            }
+        }
+
+        fun segment() {
+            segmenter.process(InputImage.fromBitmap(bitmap, 0))
+                .addOnSuccessListener { r ->
+                    val fg = r.foregroundBitmap
+                    if (fg == null) {
+                        fail("empty", null)
+                        return@addOnSuccessListener
+                    }
+                    Thread {
+                        try {
+                            val sized = if (fg.width != bitmap.width || fg.height != bitmap.height) {
+                                Bitmap.createScaledBitmap(fg, bitmap.width, bitmap.height, true)
+                            } else fg
+                            FileOutputStream(File(out)).use { sized.compress(Bitmap.CompressFormat.PNG, 100, it) }
+                            succeed(out)
+                        } catch (e: Exception) {
+                            fail("write", e.message)
+                        }
+                    }.start()
+                }
+                .addOnFailureListener { e ->
+                    val code = if (e is MlKitException && e.errorCode == MlKitException.UNAVAILABLE) "downloading" else "failed"
+                    fail(code, describe(e))
+                }
+        }
+
+        val modules = ModuleInstall.getClient(this)
+        modules.areModulesAvailable(segmenter)
+            .addOnSuccessListener { available ->
+                if (available.areModulesAvailable()) {
+                    segment()
                     return@addOnSuccessListener
                 }
-                Thread {
-                    try {
-                        val sized = if (fg.width != bitmap.width || fg.height != bitmap.height) {
-                            Bitmap.createScaledBitmap(fg, bitmap.width, bitmap.height, true)
-                        } else fg
-                        FileOutputStream(File(out)).use { sized.compress(Bitmap.CompressFormat.PNG, 100, it) }
-                        runOnUiThread { result.success(out) }
-                    } catch (e: Exception) {
-                        runOnUiThread { result.error("write", e.message, null) }
-                    } finally {
-                        segmenter.close()
+                // Descarga el detector y sigue cuando termine.
+                lateinit var listener: InstallStatusListener
+                listener = InstallStatusListener { update ->
+                    when (update.installState) {
+                        ModuleInstallStatusUpdate.InstallState.STATE_COMPLETED -> {
+                            modules.unregisterListener(listener)
+                            segment()
+                        }
+                        ModuleInstallStatusUpdate.InstallState.STATE_FAILED,
+                        ModuleInstallStatusUpdate.InstallState.STATE_CANCELED -> {
+                            modules.unregisterListener(listener)
+                            fail("install_failed", "Google Play no pudo descargar el detector (código ${update.errorCode})")
+                        }
+                        else -> {}
                     }
-                }.start()
+                }
+                val request = ModuleInstallRequest.newBuilder().addApi(segmenter).setListener(listener).build()
+                modules.installModules(request)
+                    .addOnSuccessListener { r ->
+                        if (r.areModulesAlreadyInstalled()) {
+                            modules.unregisterListener(listener)
+                            segment()
+                        }
+                    }
+                    .addOnFailureListener { e -> fail("install_failed", describe(e)) }
             }
-            .addOnFailureListener { e ->
-                segmenter.close()
-                val downloading = e is MlKitException && e.errorCode == MlKitException.UNAVAILABLE
-                result.error(if (downloading) "downloading" else "failed", e.message, null)
-            }
+            // Si no se puede preguntar (Play services viejo), intentamos directo.
+            .addOnFailureListener { segment() }
+    }
+
+    private fun describe(e: Exception): String {
+        val code = when (e) {
+            is MlKitException -> " (ML Kit ${e.errorCode})"
+            is ApiException -> " (Play ${e.statusCode})"
+            else -> ""
+        }
+        return (e.message ?: e.javaClass.simpleName) + code
     }
 
     private fun installedWhatsApp(): String? = WHATSAPP_PACKAGES.firstOrNull {
