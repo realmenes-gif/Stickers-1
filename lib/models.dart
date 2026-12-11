@@ -267,6 +267,30 @@ class Library extends ChangeNotifier {
     await save();
   }
 
+  /// Revisa que todos los stickers cumplan con WhatsApp (animados) y arregla los
+  /// que no. Devuelve cuántos no se pudieron arreglar.
+  Future<int> repairForWhatsApp(StickerPack p) async {
+    var changed = false, failed = 0;
+    for (final s in p.stickers) {
+      final path = fileOf(p, s.file).path;
+      if (await Media.isAnimatedWebp(path)) continue;
+      if (await Media.ensureAnimated(path)) {
+        changed = true;
+      } else {
+        failed++;
+      }
+    }
+    if (p.tray == null || !await fileOf(p, p.tray!).exists()) {
+      await _refreshTray(p);
+      changed = true;
+    }
+    if (changed) {
+      p.imageDataVersion++;
+      await save();
+    }
+    return failed;
+  }
+
   Future<void> deletePack(StickerPack p) async {
     final d = packDir(p);
     if (await d.exists()) await d.delete(recursive: true);

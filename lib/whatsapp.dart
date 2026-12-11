@@ -28,7 +28,7 @@ class SendResult {
       case SendStatus.tooFew:
         return 'WhatsApp pide al menos 3 stickers por paquete. Te faltan ${p.missing}.';
       case SendStatus.error:
-        return 'WhatsApp no aceptó el paquete${detail == null ? '' : ': $detail'}.';
+        return 'WhatsApp no aceptó el paquete${detail == null ? '. Probá de nuevo; si sigue, avisanos qué stickers tiene' : ': $detail'}.';
     }
   }
 }
@@ -45,8 +45,13 @@ class WhatsAppStickers {
   static const _channel = MethodChannel('stickerlab/whatsapp');
 
   static Future<SendResult> sendPack(StickerPack p) async {
-    if (!p.readyForWhatsApp) return SendResult(SendStatus.tooFew);
+    if (p.stickers.length < 3) return SendResult(SendStatus.tooFew);
     try {
+      final failed = await Library.instance.repairForWhatsApp(p);
+      if (failed > 0) {
+        return SendResult(SendStatus.error, '$failed sticker${failed == 1 ? '' : 's'} no se pudo preparar. Quitalo y volvé a crearlo');
+      }
+      if (!p.readyForWhatsApp) return SendResult(SendStatus.tooFew);
       if (Platform.isAndroid) {
         final added = await _channel.invokeMethod<bool>('isPackAdded', {'identifier': p.id}) ?? false;
         if (added) return SendResult(SendStatus.updated);
@@ -69,7 +74,12 @@ class WhatsAppStickers {
     if (r == 'sent') return SendResult(SendStatus.sent);
     if (r == 'cancelled') return SendResult(SendStatus.cancelled);
     if (r == 'not_installed') return SendResult(SendStatus.notInstalled);
-    if (r.startsWith('error:')) return SendResult(SendStatus.error, r.substring(6));
+    if (r.startsWith('error:')) {
+      final detail = r.substring(6);
+      // WhatsApp devuelve códigos técnicos en inglés; no le sirven a la persona.
+      final technical = detail.contains('/') || detail.contains('handle') || detail.isEmpty;
+      return SendResult(SendStatus.error, technical ? null : detail);
+    }
     return SendResult(SendStatus.error);
   }
 

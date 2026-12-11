@@ -324,7 +324,11 @@ class Media {
       final old = File(webp);
       if (await old.exists()) await old.delete();
       final (graph, label) = _graph(s, fps: fps, maskIndex: maskIndex, textIndex: textIndex);
-      for (final codec in ['libwebp_anim', 'libwebp']) {
+      // libwebp_anim junta cuadros iguales: con una foto deja UN solo cuadro y el
+      // archivo sale como WebP fijo, que WhatsApp rechaza en un paquete animado.
+      // Por eso las fotos usan libwebp, y siempre se comprueba que salga animado.
+      final codecs = s.isImage ? ['libwebp'] : ['libwebp_anim', 'libwebp'];
+      for (final codec in codecs) {
         final ok = await _run([
           '-y', ..._inputs(s), ...extraInputs,
           '-filter_complex', graph,
@@ -333,7 +337,9 @@ class Media {
           '-loop', '0',
           webp,
         ]);
-        if (ok) break;
+        if (ok && await isAnimatedWebp(webp)) break;
+        final bad = File(webp);
+        if (await bad.exists()) await bad.delete();
       }
       final f = File(webp);
       if (!await f.exists()) continue;
@@ -384,6 +390,44 @@ class Media {
     }
 
     return RenderResult(webp: webp, thumb: thumb, audio: audio, bytes: bytes, seconds: s.clipSeconds, audioSeconds: audioSeconds);
+  }
+
+  /// true si el archivo es un WebP animado (tiene el bloque ANIM al principio).
+  static Future<bool> isAnimatedWebp(String path) async {
+    final f = File(path);
+    if (!await f.exists()) return false;
+    final raf = await f.open();
+    try {
+      final head = await raf.read(64);
+      final text = String.fromCharCodes(head);
+      return text.startsWith('RIFF') && text.contains('WEBPVP8X') && text.contains('ANIM');
+    } finally {
+      await raf.close();
+    }
+  }
+
+  /// Convierte un sticker que quedó como WebP fijo en uno animado (2 cuadros iguales).
+  /// Sirve para arreglar stickers hechos con versiones anteriores de la app.
+  static Future<bool> ensureAnimated(String path) async {
+    if (await isAnimatedWebp(path)) return true;
+    final dir = await workDir();
+    for (final quality in [80, 60, 40]) {
+      final tmp = '${dir.path}/fix_${randomId()}.webp';
+      final ok = await _run([
+        '-y', '-loop', '1', '-t', '1', '-i', path,
+        '-vf', 'fps=2,format=rgba',
+        '-c:v', 'libwebp', '-lossless', '0', '-quality', '$quality', '-loop', '0',
+        tmp,
+      ]);
+      final f = File(tmp);
+      if (ok && await isAnimatedWebp(tmp) && await f.length() <= WaLimits.safeAnimatedBytes) {
+        await f.copy(path);
+        await f.delete();
+        return true;
+      }
+      if (await f.exists()) await f.delete();
+    }
+    return false;
   }
 
   /// Ícono del paquete: PNG de 96×96.
