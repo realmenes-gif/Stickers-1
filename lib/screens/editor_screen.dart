@@ -207,11 +207,17 @@ class _EditorScreenState extends State<EditorScreen> {
 
   void _schedulePreview({bool immediate = false}) {
     _previewTimer?.cancel();
-    _previewTimer = Timer(Duration(milliseconds: immediate ? 0 : 450), _renderPreview);
+    _previewTimer = Timer(Duration(milliseconds: immediate ? 0 : 250), _renderPreview);
   }
+
+  bool _previewAgain = false;
 
   Future<void> _renderPreview() async {
     if (!mounted) return;
+    if (_previewing) {
+      _previewAgain = true; // hay uno en curso: se repite al terminar con lo último
+      return;
+    }
     setState(() => _previewing = true);
     try {
       final p = await Media.renderPreview(s);
@@ -220,6 +226,10 @@ class _EditorScreenState extends State<EditorScreen> {
       if (mounted) showMessage(context, e.toString());
     } finally {
       if (mounted) setState(() => _previewing = false);
+      if (_previewAgain && mounted) {
+        _previewAgain = false;
+        _renderPreview();
+      }
     }
   }
 
@@ -260,6 +270,25 @@ class _EditorScreenState extends State<EditorScreen> {
       media = VideoPlayer(v);
     } else {
       media = const Center(child: CircularProgressIndicator());
+    }
+
+    // En «Borde» se ve el sticker real (con el borde), hecho igual que el final.
+    if (_tool == _Tool.border) {
+      return Checkerboard(
+        dark: true,
+        child: Stack(fit: StackFit.expand, children: [
+          if (_previewPath != null)
+            Image.file(File(_previewPath!), fit: BoxFit.contain, gaplessPlayback: true)
+          else
+            Positioned.fromRect(rect: mediaRect, child: media),
+          if (_previewing)
+            const Positioned(
+              right: 12,
+              bottom: 12,
+              child: SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.5)),
+            ),
+        ]),
+      );
     }
 
     final cropping = s.cropShape != CropShape.none && s.cropShape != CropShape.free;
@@ -602,29 +631,17 @@ class _EditorScreenState extends State<EditorScreen> {
                     value: s.borderWidth,
                     min: 3,
                     max: 30,
-                    onChanged: (v) => setState(() => s.borderWidth = v),
-                    onChangeEnd: (_) => _schedulePreview(),
+                    onChanged: (v) {
+                      setState(() => s.borderWidth = v);
+                      _schedulePreview();
+                    },
                   ),
                 ),
                 Text('${s.borderWidth.round()}', style: const TextStyle(fontWeight: FontWeight.w600)),
               ]),
             ],
-            const SizedBox(height: 12),
-            Text('Así va a quedar', style: TextStyle(fontSize: 13, color: c.muted)),
-            const SizedBox(height: 6),
-            Center(
-              child: Checkerboard(
-                radius: 16,
-                child: SizedBox(
-                  width: 160,
-                  height: 160,
-                  child: Stack(fit: StackFit.expand, children: [
-                    if (_previewPath != null) Image.file(File(_previewPath!), fit: BoxFit.contain, gaplessPlayback: true),
-                    if (_previewing) const Center(child: CircularProgressIndicator()),
-                  ]),
-                ),
-              ),
-            ),
+            const SizedBox(height: 8),
+            Text('Arriba se ve el sticker con el borde, sobre fondo oscuro como en el chat.', style: TextStyle(fontSize: 12, color: c.muted)),
           ],
         );
       case _Tool.text:

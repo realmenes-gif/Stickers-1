@@ -6,16 +6,19 @@ import 'theme.dart';
 
 /// Fondo a cuadros que indica transparencia.
 class Checkerboard extends StatelessWidget {
-  const Checkerboard({super.key, required this.child, this.radius = 24});
+  const Checkerboard({super.key, required this.child, this.radius = 24, this.dark = false});
   final Widget child;
   final double radius;
+  /// Cuadros oscuros, como el fondo del chat: así se ve un borde blanco o claro.
+  final bool dark;
 
   @override
   Widget build(BuildContext context) {
     final c = SLColors.of(context);
+    final (a, b) = dark ? (const Color(0xFF2A2A2E), const Color(0xFF38383D)) : (c.tile, c.checker);
     return ClipRRect(
       borderRadius: BorderRadius.circular(radius),
-      child: CustomPaint(painter: _CheckerPainter(c.tile, c.checker), child: child),
+      child: CustomPaint(painter: _CheckerPainter(a, b), child: child),
     );
   }
 }
