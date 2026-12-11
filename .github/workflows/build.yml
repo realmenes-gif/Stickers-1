@@ -38,7 +38,9 @@ jobs:
           dart run tool/setup.dart
 
       - name: Pruebas
-        run: flutter test
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg > /dev/null
+          flutter test
 
       - name: Llave de firma
         env:

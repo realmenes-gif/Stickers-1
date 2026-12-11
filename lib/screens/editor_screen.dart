@@ -36,7 +36,7 @@ class _EditorScreenState extends State<EditorScreen> {
   double _radius = 0.04;
 
   // Borde: vista previa real (un cuadro hecho con FFmpeg)
-  String? _preview;
+  String? _previewPath;
   bool _previewing = false;
   Timer? _previewTimer;
 
@@ -203,7 +203,7 @@ class _EditorScreenState extends State<EditorScreen> {
     setState(() => _previewing = true);
     try {
       final p = await Media.renderPreview(s);
-      if (mounted) setState(() => _preview = p);
+      if (mounted) setState(() => _previewPath = p);
     } catch (e) {
       if (mounted) showMessage(context, e.toString());
     } finally {
@@ -638,7 +638,7 @@ class _EditorScreenState extends State<EditorScreen> {
                   width: 160,
                   height: 160,
                   child: Stack(fit: StackFit.expand, children: [
-                    if (_preview != null) Image.file(File(_preview!), fit: BoxFit.contain, gaplessPlayback: true),
+                    if (_previewPath != null) Image.file(File(_previewPath!), fit: BoxFit.contain, gaplessPlayback: true),
                     if (_previewing) const Center(child: CircularProgressIndicator()),
                   ]),
                 ),
