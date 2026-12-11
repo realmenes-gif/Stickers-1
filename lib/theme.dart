@@ -26,7 +26,7 @@ class SLColors extends ThemeExtension<SLColors> {
     soft: Color(0xFFD7D3E0),
     chip: Color(0xFF2D2647),
     chipText: Color(0xFFC9BEFF),
-    accentText: Color(0xFFC6F432),
+    accentText: Color(0xFFB7C6AD),
     violet: Color(0xFF9B87F5),
     checker: Color(0xFF33303B),
   );
@@ -39,7 +39,7 @@ class SLColors extends ThemeExtension<SLColors> {
     soft: Color(0xFF36333E),
     chip: Color(0xFFECE7FF),
     chipText: Color(0xFF4732B5),
-    accentText: Color(0xFF4A6600),
+    accentText: Color(0xFF55664B),
     violet: Color(0xFF6B52DE),
     checker: Color(0xFFDEDBE5),
   );
@@ -54,7 +54,8 @@ class SLColors extends ThemeExtension<SLColors> {
       (other is SLColors && t > 0.5) ? other : this;
 }
 
-const lime = Color(0xFFC6F432);
+// Color principal: verde grisáceo (salvia).
+const lime = Color(0xFFA3B49A);
 const ink = Color(0xFF141318);
 const recordRed = Color(0xFFE5482A);
 
@@ -123,8 +124,8 @@ ThemeData buildTheme(Brightness brightness) {
       ),
     ),
     sliderTheme: SliderThemeData(
-      activeTrackColor: isDark ? lime : const Color(0xFF7FA11A),
-      thumbColor: isDark ? lime : const Color(0xFF7FA11A),
+      activeTrackColor: isDark ? lime : const Color(0xFF6B7D60),
+      thumbColor: isDark ? lime : const Color(0xFF6B7D60),
       inactiveTrackColor: c.line,
     ),
     snackBarTheme: const SnackBarThemeData(behavior: SnackBarBehavior.floating),

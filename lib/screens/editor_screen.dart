@@ -9,6 +9,7 @@ import 'package:video_player/video_player.dart';
 import '../background.dart';
 import '../crop_overlay.dart';
 import '../media.dart';
+import '../refine.dart';
 import '../theme.dart';
 import '../widgets.dart';
 import 'sound_screen.dart';
@@ -168,7 +169,18 @@ class _EditorScreenState extends State<EditorScreen> {
     try {
       final frame = await Media.frameForDetection(s);
       if (frame == null) throw MediaException('No se pudo tomar el cuadro para detectar el contorno.');
-      final cut = await BackgroundRemover.cutout(frame);
+      // 1) Detector del teléfono (bueno con personas y objetos sueltos).
+      // 2) Si falla o agarra casi toda la imagen, GrabCut desde el centro
+      //    (bueno con logos o dibujos sobre un fondo, como un escudo en una camiseta).
+      String? cut;
+      try {
+        cut = await BackgroundRemover.cutout(frame);
+        if (await MarkRefiner.coverage(cut) > 0.8) cut = null;
+      } on MediaException catch (e) {
+        if (e.message.contains('descargando')) rethrow;
+        cut = null;
+      }
+      cut ??= await MarkRefiner.auto(s, frame);
       final img = await loadUiImage(cut);
       if (!mounted) return;
       setState(() {
@@ -211,48 +223,17 @@ class _EditorScreenState extends State<EditorScreen> {
     }
   }
 
-  /// Área (relativa) de lo que la persona marcó para agregar, con margen.
-  Rect? _markedRegion() {
-    var l = 1.0, t = 1.0, r = 0.0, b = 0.0;
-    var any = false;
-    final aspect = _mediaSize.width / _mediaSize.height;
-    for (final st in s.maskStrokes.where((st) => st.add)) {
-      final rx = st.lasso ? 0.0 : st.radius;
-      final ry = st.lasso ? 0.0 : st.radius * aspect;
-      for (final p in st.points) {
-        any = true;
-        l = min(l, p.dx - rx);
-        r = max(r, p.dx + rx);
-        t = min(t, p.dy - ry);
-        b = max(b, p.dy + ry);
-      }
-    }
-    if (!any) return null;
-    const m = 0.08;
-    var rect = Rect.fromLTRB(l - m, t - m, r + m, b + m);
-    if (rect.width < 0.2) rect = Rect.fromCenter(center: rect.center, width: 0.2, height: rect.height);
-    if (rect.height < 0.2) rect = Rect.fromCenter(center: rect.center, width: rect.width, height: 0.2);
-    return Rect.fromLTRB(max(0.0, rect.left), max(0.0, rect.top), min(1.0, rect.right), min(1.0, rect.bottom));
-  }
-
-  /// «Mejorar con lo marcado»: detecta el contorno solo dentro de lo que se marcó.
+  /// «Mejorar con lo marcado»: GrabCut con lo que se marcó; busca el borde exacto.
   Future<void> _refine() async {
-    final region = _markedRegion();
-    if (region == null) {
+    if (!s.maskStrokes.any((st) => st.add) && s.maskBase == null) {
       showMessage(context, 'Primero marcá con «Agregar» lo que querés dejar.');
       return;
     }
     setState(() => _detecting = true);
     try {
-      final r = await Media.regionForRefine(s, region);
-      if (r == null) throw MediaException('No se pudo preparar la zona marcada.');
-      String cut;
-      try {
-        cut = await BackgroundRemover.cutout(r.$1);
-      } on MediaException {
-        throw MediaException('No encontré nada claro dentro de lo marcado. Marcá un poco más amplio o ajustalo con el pincel.');
-      }
-      final placed = await Media.placeCutout(s, cut, r.$2);
+      final frame = await Media.frameForDetection(s);
+      if (frame == null) throw MediaException('No se pudo tomar el cuadro para mejorar el contorno.');
+      final placed = await MarkRefiner.refine(s, frame);
       final img = await loadUiImage(placed);
       if (!mounted) return;
       setState(() {

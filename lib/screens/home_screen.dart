@@ -221,7 +221,7 @@ class _CreateCard extends StatelessWidget {
                   children: [
                     Text('Crear sticker', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700, color: ink)),
                     SizedBox(height: 2),
-                    Text('Desde una foto, GIF, video o la cámara', style: TextStyle(fontSize: 14, color: Color(0xFF2C3311))),
+                    Text('Desde una foto, GIF, video o la cámara', style: TextStyle(fontSize: 14, color: Color(0xFF2F3A2A))),
                   ],
                 ),
               ),
