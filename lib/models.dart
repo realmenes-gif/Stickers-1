@@ -124,6 +124,12 @@ class Library extends ChangeNotifier {
   late Directory root;
   List<StickerPack> packs = [];
   String defaultAuthor = '';
+  /// Stickers creados en total (no baja al borrar): para el límite de la versión gratis.
+  int stickersMade = 0;
+  /// Suscripción Premium activa (lo confirma la tienda al abrir la app).
+  bool premium = false;
+  /// Premium de prueba, solo en la versión de prueba de GitHub.
+  bool testPremium = false;
 
   File get _file => File('${root.path}/library.json');
 
@@ -135,9 +141,14 @@ class Library extends ChangeNotifier {
       try {
         final j = jsonDecode(await _file.readAsString()) as Map<String, dynamic>;
         defaultAuthor = (j['defaultAuthor'] as String?) ?? '';
+        stickersMade = (j['stickersMade'] as int?) ?? 0;
+        premium = (j['premium'] as bool?) ?? false;
+        testPremium = (j['testPremium'] as bool?) ?? false;
         packs = (j['packs'] as List? ?? const [])
             .map((e) => StickerPack.fromJson(Map<String, dynamic>.from(e as Map)))
             .toList();
+        final existing = packs.fold<int>(0, (n, p) => n + p.stickers.length);
+        if (existing > stickersMade) stickersMade = existing;
       } catch (e) {
         debugPrint('No se pudo leer library.json: $e');
       }
@@ -150,6 +161,9 @@ class Library extends ChangeNotifier {
     await tmp.writeAsString(jsonEncode({
       'version': 1,
       'defaultAuthor': defaultAuthor,
+      'stickersMade': stickersMade,
+      'premium': premium,
+      'testPremium': testPremium,
       'packs': packs.map((p) => p.toJson()).toList(),
     }));
     await tmp.rename(_file.path);
@@ -240,6 +254,7 @@ class Library extends ChangeNotifier {
       if (index == 0) await _refreshTray(p);
     } else {
       p.stickers.add(item);
+      stickersMade++;
     }
     if (p.tray == null) await _refreshTray(p);
     p.imageDataVersion++;
@@ -324,6 +339,16 @@ class Library extends ChangeNotifier {
       await save();
     }
     return failed;
+  }
+
+  Future<void> setPremium(bool on) async {
+    premium = on;
+    await save();
+  }
+
+  Future<void> setTestPremium(bool on) async {
+    testPremium = on;
+    await save();
   }
 
   Future<void> markSent(StickerPack p) async {

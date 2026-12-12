@@ -6,7 +6,9 @@ import 'package:image_picker/image_picker.dart';
 
 import '../media.dart';
 import '../models.dart';
+import '../premium.dart';
 import '../projects.dart';
+import 'premium_screen.dart';
 import '../theme.dart';
 import '../updates.dart';
 import '../widgets.dart';
@@ -17,6 +19,12 @@ class HomeScreen extends StatelessWidget {
   const HomeScreen({super.key});
 
   static Future<void> startFrom(BuildContext context, Future<String?> Function() pick) async {
+    final pm = Premium.instance;
+    if (!pm.canCreateSticker &&
+        !await askForPremium(context, 'Ya usaste los ${Premium.freeTotalStickers} stickers de la versión gratis. Con Premium creás todos los que quieras.')) {
+      return;
+    }
+    if (!context.mounted) return;
     String? path;
     try {
       path = await pick();
@@ -41,6 +49,11 @@ class HomeScreen extends StatelessWidget {
       final spec = path.toLowerCase().endsWith('.webp') ? await Projects.fromWebp(path) : await Media.prepareSource(path);
       if (!context.mounted) return;
       Navigator.of(context).pop();
+      if (!spec.isImage && !pm.canUseVideo) {
+        final ok = await askForPremium(context,
+            'En el segundo paquete gratis los stickers son con fotos e imágenes. Los stickers animados (videos, GIF y stickers animados) son Premium.');
+        if (!ok || !context.mounted) return;
+      }
       Navigator.of(context).push(MaterialPageRoute(builder: (_) => EditorScreen(spec: spec)));
     } catch (e) {
       if (!context.mounted) return;
@@ -145,7 +158,31 @@ class HomeScreen extends StatelessWidget {
                         ],
                       ),
                     ),
+                    ListenableBuilder(
+                      listenable: Premium.instance,
+                      builder: (context, _) => OutlinedButton.icon(
+                        onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const PremiumScreen())),
+                        icon: Icon(Icons.workspace_premium_rounded, color: c.violet),
+                        label: Text(Premium.instance.isPremium ? 'Premium' : 'Hacerme Premium'),
+                      ),
+                    ),
                   ],
+                ),
+                ListenableBuilder(
+                  listenable: Premium.instance,
+                  builder: (context, _) {
+                    final pm = Premium.instance;
+                    if (pm.isPremium) return const SizedBox.shrink();
+                    final text = switch (pm.stage) {
+                      FreeStage.full => 'Versión gratis: primer paquete con todo. Te quedan ${pm.freeLeft} stickers gratis.',
+                      FreeStage.basic => 'Versión gratis: te quedan ${pm.freeLeft} stickers, solo con fotos y sin quitar fondo automático.',
+                      FreeStage.locked => 'Ya usaste los stickers gratis. Hacete Premium para crear más.',
+                    };
+                    return Padding(
+                      padding: const EdgeInsets.only(top: 12),
+                      child: Text(text, style: TextStyle(fontSize: 13, color: c.muted)),
+                    );
+                  },
                 ),
                 const SizedBox(height: 22),
                 _CreateCard(onTap: () => startFrom(context, _pickGallery)),
@@ -196,6 +233,11 @@ class HomeScreen extends StatelessWidget {
 }
 
 Future<StickerPack?> showNewPackDialog(BuildContext context) async {
+  if (!Premium.instance.canCreatePack &&
+      !await askForPremium(context, 'La versión gratis permite ${Premium.freePacks} paquetes. Con Premium creás todos los que quieras.')) {
+    return null;
+  }
+  if (!context.mounted) return null;
   final name = TextEditingController();
   final author = TextEditingController(text: Library.instance.defaultAuthor);
   final ok = await showDialog<bool>(

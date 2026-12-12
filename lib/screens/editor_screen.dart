@@ -9,7 +9,9 @@ import 'package:video_player/video_player.dart';
 import '../background.dart';
 import '../crop_overlay.dart';
 import '../media.dart';
+import '../premium.dart';
 import '../refine.dart';
+import 'premium_screen.dart';
 import '../theme.dart';
 import '../widgets.dart';
 import 'sound_screen.dart';
@@ -161,10 +163,18 @@ class _EditorScreenState extends State<EditorScreen> {
       _tool = _Tool.background;
       s.cropShape = CropShape.free;
     });
-    if (s.maskBase == null && s.maskStrokes.isEmpty) _autoDetect();
+    if (s.maskBase == null && s.maskStrokes.isEmpty && Premium.instance.canRemoveBackground) _autoDetect();
+  }
+
+  /// En el segundo paquete gratis, quitar el fondo automático es Premium.
+  Future<bool> _allowAuto() async {
+    if (Premium.instance.canRemoveBackground) return true;
+    return askForPremium(context,
+        'Quitar el fondo automático es Premium a partir del segundo paquete. El pincel y el lazo siguen siendo gratis.');
   }
 
   Future<void> _autoDetect() async {
+    if (!await _allowAuto() || !mounted) return;
     setState(() => _detecting = true);
     try {
       final frame = await Media.frameForDetection(s);
@@ -235,6 +245,7 @@ class _EditorScreenState extends State<EditorScreen> {
 
   /// «Mejorar con lo marcado»: GrabCut con lo que se marcó; busca el borde exacto.
   Future<void> _refine() async {
+    if (!await _allowAuto() || !mounted) return;
     if (!s.maskStrokes.any((st) => st.add) && s.maskBase == null) {
       showMessage(context, 'Primero marcá con «Agregar» lo que querés dejar.');
       return;

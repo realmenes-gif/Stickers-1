@@ -20,6 +20,7 @@ dependencies:
   path_provider: ^2.1.6
   # GrabCut para «Mejorar con lo marcado» y el contorno automático de logos.
   opencv_dart: ^2.3.3
+  in_app_purchase: ^3.3.2
 
 dev_dependencies:
   flutter_test:

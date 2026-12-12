@@ -58,6 +58,13 @@ Para revisar los paquetes en WhatsApp, el teléfono tiene que tener WhatsApp o W
 
 Si la vas a publicar: Apple suele rechazar apps que **solo** exportan stickers. Esta app tiene editor, grabación y organización, y eso ayuda. Antes de publicar, cambiá el `--org` por el de tu empresa y poné el nombre final.
 
+## Versión gratis y Premium
+
+- **Gratis:** el primer paquete (3 stickers) tiene todo. En el segundo paquete (3 stickers más) no hay quitar fondo automático ni stickers animados (video, GIF, stickers animados): solo fotos e imágenes. Después de 6 stickers o 2 paquetes hace falta Premium para crear más. Los paquetes ya hechos se pueden seguir mandando, actualizando y editando.
+- **Premium:** suscripción con el id `stickerlab_premium` (ver `lib/premium.dart`).
+- **Para activarla en la Play Store:** en Play Console, *Monetizar › Productos › Suscripciones*, crear una suscripción con el id `stickerlab_premium` y un plan base (por ejemplo mensual a 0.99 USD). Hace falta una cuenta de comerciante (perfil de pagos).
+- La compilación de GitHub (`TEST_BUILD=true`) trae el botón «Activar Premium de prueba», porque los pagos de Google solo funcionan con la app instalada desde la Play Store. La que se sube a la Play Store es el **AAB** (artefacto `StickerLab-playstore-aab` de cada compilación), que no tiene ese botón ni el aviso de actualización.
+
 ## Actualizaciones
 
 - Cada vez que se sube un cambio a `main`, GitHub compila y publica en «Última versión» el APK, el IPA y `version.json`.

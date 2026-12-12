@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 
 import '../media.dart';
 import '../models.dart';
+import '../premium.dart';
+import 'premium_screen.dart';
 import '../theme.dart';
 import '../whatsapp.dart';
 import '../widgets.dart';
@@ -107,6 +109,12 @@ class _ExportScreenState extends State<ExportScreen> {
 
   /// Guarda el sticker en el paquete. Si [send] es true, además lo manda a WhatsApp.
   Future<void> _save({required bool send}) async {
+    final editing = widget.spec.replaceStickerId != null;
+    if (!editing && !Premium.instance.canCreateSticker &&
+        !await askForPremium(context, 'Ya usaste los ${Premium.freeTotalStickers} stickers de la versión gratis. Con Premium guardás todos los que quieras.')) {
+      return;
+    }
+    if (!mounted) return;
     final r = _result;
     var pack = _packId == null ? null : lib.byId(_packId!);
     if (r == null) return;

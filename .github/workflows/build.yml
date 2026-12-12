@@ -63,6 +63,22 @@ jobs:
           --build-name=0.1.${{ github.run_number }}
           --build-number=${{ github.run_number }}
           --dart-define=BUILD_NUMBER=${{ github.run_number }}
+          --dart-define=TEST_BUILD=true
+
+      - name: Compilar para la Play Store (AAB, sin opciones de prueba)
+        env:
+          STICKERLAB_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          STICKERLAB_KEY_ALIAS: stickerlab
+        run: >
+          flutter build appbundle --release
+          --build-name=0.1.${{ github.run_number }}
+          --build-number=${{ github.run_number }}
+          --dart-define=BUILD_NUMBER=${{ github.run_number }}
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: StickerLab-playstore-aab
+          path: build/app/outputs/bundle/release/app-release.aab
 
       - name: Renombrar
         run: |
@@ -101,6 +117,7 @@ jobs:
           --build-name=0.1.${{ github.run_number }}
           --build-number=${{ github.run_number }}
           --dart-define=BUILD_NUMBER=${{ github.run_number }}
+          --dart-define=TEST_BUILD=true
 
       - name: Empaquetar IPA
         run: |

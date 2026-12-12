@@ -28,7 +28,8 @@ class Updates {
 
   /// Devuelve la versión nueva si hay una más reciente que esta; si no, null.
   static Future<UpdateInfo?> check() async {
-    if (appBuild == 0) return null;
+    // En la versión de la Play Store las actualizaciones las maneja la tienda.
+    if (appBuild == 0 || !const bool.fromEnvironment('TEST_BUILD')) return null;
     final client = HttpClient()..connectionTimeout = const Duration(seconds: 8);
     try {
       final req = await client.getUrl(Uri.parse(_versionUrl));
