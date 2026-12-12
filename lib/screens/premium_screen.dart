@@ -50,7 +50,7 @@ class PremiumScreen extends StatelessWidget {
                   SectionCard(child: Text(reason!, style: const TextStyle(fontWeight: FontWeight.w600, height: 1.4))),
                   const SizedBox(height: 18),
                 ],
-                const Text('Con Premium tenés:', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
+                const Text('Con Premium (pago único) tenés:', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
                 const SizedBox(height: 10),
                 for (final (icon, text) in const [
                   (Icons.all_inclusive_rounded, 'Stickers y paquetes sin límite'),
@@ -76,7 +76,7 @@ class PremiumScreen extends StatelessWidget {
                         },
                   child: pm.busy
                       ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2, color: ink))
-                      : Text(price == null ? 'Suscribirme' : 'Suscribirme por $price'),
+                      : Text(price == null ? 'Desbloquear todo' : 'Desbloquear todo por $price'),
                 ),
                 const SizedBox(height: 8),
                 TextButton(
@@ -92,9 +92,8 @@ class PremiumScreen extends StatelessWidget {
                 ],
                 const SizedBox(height: 12),
                 Text(
-                  'La suscripción se renueva sola al mismo precio hasta que la canceles. Podés cancelarla cuando quieras desde '
-                  'Google Play (Pagos y suscripciones) o, en iPhone, desde Ajustes › tu nombre › Suscripciones. '
-                  'Los stickers y paquetes que ya hiciste siguen siendo tuyos aunque canceles.',
+                  'Es un pago único: pagás una sola vez y queda desbloqueado para siempre, sin suscripción. '
+                  'Si cambiás de teléfono o reinstalás la app, tocá «Ya pagué: restaurar compra» con la misma cuenta.',
                   style: TextStyle(fontSize: 12, color: c.muted, height: 1.4),
                 ),
                 if (Premium.testBuild) ...[

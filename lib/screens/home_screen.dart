@@ -163,7 +163,7 @@ class HomeScreen extends StatelessWidget {
                       builder: (context, _) => OutlinedButton.icon(
                         onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const PremiumScreen())),
                         icon: Icon(Icons.workspace_premium_rounded, color: c.violet),
-                        label: Text(Premium.instance.isPremium ? 'Premium' : 'Hacerme Premium'),
+                        label: Text(Premium.instance.isPremium ? 'Premium' : 'Desbloquear todo'),
                       ),
                     ),
                   ],
@@ -176,7 +176,7 @@ class HomeScreen extends StatelessWidget {
                     final text = switch (pm.stage) {
                       FreeStage.full => 'Versión gratis: primer paquete con todo. Te quedan ${pm.freeLeft} stickers gratis.',
                       FreeStage.basic => 'Versión gratis: te quedan ${pm.freeLeft} stickers, solo con fotos y sin quitar fondo automático.',
-                      FreeStage.locked => 'Ya usaste los stickers gratis. Hacete Premium para crear más.',
+                      FreeStage.locked => 'Ya usaste los stickers gratis. Desbloqueá todo con un pago único para crear más.',
                     };
                     return Padding(
                       padding: const EdgeInsets.only(top: 12),

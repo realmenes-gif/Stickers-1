@@ -14,15 +14,15 @@ import 'models.dart';
 /// - Después de 6 stickers o 2 paquetes: hace falta Premium para crear más.
 ///   Los paquetes ya hechos se pueden seguir mandando y actualizando.
 ///
-/// Premium: suscripción (el precio y la frecuencia se definen en Play Console /
-/// App Store Connect con el id [productId]).
+/// Premium: pago único (producto no consumible). El precio se define en Play
+/// Console / App Store Connect con el id [productId].
 enum FreeStage { full, basic, locked }
 
 class Premium extends ChangeNotifier {
   Premium._();
   static final Premium instance = Premium._();
 
-  /// Id de la suscripción. Tiene que existir igual en Play Console y App Store Connect.
+  /// Id del producto de pago único. Tiene que existir igual en Play Console y App Store Connect.
   static const productId = 'stickerlab_premium';
   static const freeFullStickers = 3; // primer paquete completo
   static const freeTotalStickers = 6; // segundo paquete limitado
@@ -73,23 +73,9 @@ class Premium extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Revisa con la tienda si la suscripción sigue activa (por si se canceló).
-  Future<void> _checkStillActive() async {
-    var restored = false;
-    late StreamSubscription<List<PurchaseDetails>> sub;
-    sub = _iap.purchaseStream.listen((list) {
-      if (list.any((p) => p.productID == productId && (p.status == PurchaseStatus.restored || p.status == PurchaseStatus.purchased))) {
-        restored = true;
-      }
-    });
-    await _iap.restorePurchases();
-    await Future<void>.delayed(const Duration(seconds: 10));
-    await sub.cancel();
-    if (!restored && Library.instance.premium) {
-      await Library.instance.setPremium(false);
-      notifyListeners();
-    }
-  }
+  /// Pide a la tienda las compras hechas antes (otro teléfono o reinstalación).
+  /// Es pago único: si no aparece (por ejemplo sin internet) no se quita nada.
+  Future<void> _checkStillActive() => _iap.restorePurchases();
 
   Future<void> _onPurchases(List<PurchaseDetails> list) async {
     for (final p in list) {
@@ -113,12 +99,12 @@ class Premium extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Abre el pago de la suscripción. Devuelve un mensaje si no se pudo empezar.
+  /// Abre el pago único. Devuelve un mensaje si no se pudo empezar.
   Future<String?> subscribe() async {
     if (!storeAvailable) return 'La tienda no está disponible. Revisá la conexión o que la app venga de la Play Store.';
     final prod = product;
     if (prod == null) {
-      return 'La suscripción todavía no está disponible en la tienda.'
+      return 'El pago todavía no está disponible en la tienda.'
           '${testBuild ? ' (Esta es la versión de prueba de GitHub: los pagos solo funcionan con la app bajada de la Play Store.)' : ''}';
     }
     busy = true;

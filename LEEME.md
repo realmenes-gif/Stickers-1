@@ -61,8 +61,8 @@ Si la vas a publicar: Apple suele rechazar apps que **solo** exportan stickers. 
 ## Versión gratis y Premium
 
 - **Gratis:** el primer paquete (3 stickers) tiene todo. En el segundo paquete (3 stickers más) no hay quitar fondo automático ni stickers animados (video, GIF, stickers animados): solo fotos e imágenes. Después de 6 stickers o 2 paquetes hace falta Premium para crear más. Los paquetes ya hechos se pueden seguir mandando, actualizando y editando.
-- **Premium:** suscripción con el id `stickerlab_premium` (ver `lib/premium.dart`).
-- **Para activarla en la Play Store:** en Play Console, *Monetizar › Productos › Suscripciones*, crear una suscripción con el id `stickerlab_premium` y un plan base (por ejemplo mensual a 0.99 USD). Hace falta una cuenta de comerciante (perfil de pagos).
+- **Premium:** pago único (producto no consumible) con el id `stickerlab_premium` (ver `lib/premium.dart`).
+- **Para activarlo en la Play Store:** en Play Console, *Monetizar › Productos › Productos únicos* (productos integrados en la app), crear un producto con el id `stickerlab_premium` a 0.99 USD y activarlo. Hace falta una cuenta de comerciante (perfil de pagos).
 - La compilación de GitHub (`TEST_BUILD=true`) trae el botón «Activar Premium de prueba», porque los pagos de Google solo funcionan con la app instalada desde la Play Store. La que se sube a la Play Store es el **AAB** (artefacto `StickerLab-playstore-aab` de cada compilación), que no tiene ese botón ni el aviso de actualización.
 
 ## Actualizaciones

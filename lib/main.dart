@@ -8,7 +8,7 @@ import 'theme.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await Library.instance.load();
-  Premium.instance.init(); // sin esperar: revisa la suscripción en segundo plano
+  Premium.instance.init(); // sin esperar: revisa en segundo plano si ya pagó
   runApp(const StickerLabApp());
 }
 
