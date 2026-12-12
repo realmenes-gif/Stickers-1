@@ -65,8 +65,8 @@ Future<void> _setUpLibrary(Directory dir) async {
   }
 
   lib.packs = [
-    await pack('sl_demo1', 'Los del grupo', 'Ana', _stickers, ['Saludos', 'Risas', 'Comida'], sent: true),
-    await pack('sl_demo2', 'Reacciones', 'Ana', ['estrella', 'corazon', 'sol', 'gato'], ['General']),
+    await pack('sl_demo1', 'Memes del grupo', 'Ana', _stickers, ['Risas', 'Reacciones', 'Clásicos'], sent: true),
+    await pack('sl_demo2', 'Husky', 'Ana', ['sol', 'pizza', 'gato', 'corazon'], ['General']),
   ];
 }
 
@@ -131,7 +131,7 @@ void main() {
   testWidgets('03 editor circulo', (tester) async {
     phone(tester);
     final src = '${dir.path}/fuente.png';
-    File('test/assets/stickers/gato.png').copySync(src);
+    File('test/assets/stickers/sol.png').copySync(src);
     final spec = EditSpec(source: src, isImage: true, duration: 1, hasAudio: false, width: 512, height: 512)
       ..cropShape = CropShape.circle
       ..cropX = 0.12
