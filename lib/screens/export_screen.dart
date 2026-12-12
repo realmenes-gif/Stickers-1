@@ -105,7 +105,8 @@ class _ExportScreenState extends State<ExportScreen> {
     if (v != null) setState(() => _group = v);
   }
 
-  Future<void> _send() async {
+  /// Guarda el sticker en el paquete. Si [send] es true, además lo manda a WhatsApp.
+  Future<void> _save({required bool send}) async {
     final r = _result;
     var pack = _packId == null ? null : lib.byId(_packId!);
     if (r == null) return;
@@ -124,7 +125,12 @@ class _ExportScreenState extends State<ExportScreen> {
           emojis: _emojis.toList(), group: _group, loopAudio: widget.spec.loopAudio, spec: widget.spec, replaceId: replaceId);
 
       String msg;
-      if (pack.readyForWhatsApp) {
+      if (!send) {
+        msg = pack.sentToWhatsApp
+            ? 'Guardado en «${pack.name}». Cuando quieras, tocá «Actualizar paquete en WhatsApp».'
+            : 'Guardado en «${pack.name}». Cuando quieras, mandalo desde el paquete.';
+        if (pack.missing > 0) msg += ' (WhatsApp pide al menos ${WaLimits.minStickersPerPack}: te faltan ${pack.missing}).';
+      } else if (pack.readyForWhatsApp) {
         final res = await WhatsAppStickers.sendPack(pack);
         msg = res.message(pack);
       } else {
@@ -248,17 +254,35 @@ class _ExportScreenState extends State<ExportScreen> {
             ),
             Padding(
               padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
-              child: FilledButton.icon(
-                onPressed: (r == null || _sending) ? null : _send,
-                icon: _sending
-                    ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2, color: ink))
-                    : const Icon(Icons.send_rounded),
-                label: Text(widget.spec.replaceStickerId != null ? 'Guardar cambios y enviar' : 'Enviar a WhatsApp'),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        minimumSize: const Size.fromHeight(56),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+                      ),
+                      onPressed: (r == null || _sending) ? null : () => _save(send: false),
+                      icon: const Icon(Icons.save_alt_rounded),
+                      label: Text(widget.spec.replaceStickerId != null ? 'Guardar cambios' : 'Guardar'),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: FilledButton.icon(
+                      onPressed: (r == null || _sending) ? null : () => _save(send: true),
+                      icon: _sending
+                          ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2, color: ink))
+                          : const Icon(Icons.send_rounded),
+                      label: const Text('Guardar y enviar'),
+                    ),
+                  ),
+                ],
               ),
             ),
             Padding(
               padding: const EdgeInsets.fromLTRB(20, 0, 20, 14),
-              child: Text('Llega a WhatsApp ya hecho sticker, listo para mandar.',
+              child: Text('«Guardar» lo deja en el paquete; después lo mandás o actualizás desde Paquetes.',
                   textAlign: TextAlign.center, style: TextStyle(fontSize: 12, color: c.muted)),
             ),
           ],
