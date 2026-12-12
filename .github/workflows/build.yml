@@ -93,6 +93,9 @@ jobs:
 
   ios:
     name: iOS (IPA sin firmar)
+    # Solo Android por ahora: el IPA se compila únicamente si se pide a mano
+    # (Actions › Compilar APK e IPA › Run workflow).
+    if: github.event_name == 'workflow_dispatch'
     runs-on: macos-latest
     timeout-minutes: 90
     steps:
