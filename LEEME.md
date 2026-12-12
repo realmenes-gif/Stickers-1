@@ -30,6 +30,7 @@ Abrí una terminal **dentro de esta carpeta** y corré, en este orden:
 flutter create --org com.stickerlab --project-name stickerlab --platforms android,ios .
 flutter pub get
 dart run tool/setup.dart
+dart run flutter_launcher_icons
 ```
 
 1. `flutter create` genera los archivos de Android e iOS que faltan. No reemplaza los que ya vienen aquí, como la conexión con WhatsApp, los permisos y el código de la app.

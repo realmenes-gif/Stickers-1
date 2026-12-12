@@ -36,6 +36,7 @@ jobs:
           flutter create --org com.stickerlab --project-name stickerlab --platforms android,ios .
           flutter pub get
           dart run tool/setup.dart
+          dart run flutter_launcher_icons
 
       - name: Pruebas
         run: |
@@ -92,6 +93,7 @@ jobs:
           flutter create --org com.stickerlab --project-name stickerlab --platforms android,ios .
           flutter pub get
           dart run tool/setup.dart
+          dart run flutter_launcher_icons
 
       - name: Compilar (sin firma)
         run: >
