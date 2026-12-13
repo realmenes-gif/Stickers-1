@@ -2,6 +2,11 @@
 // ficha de la Play Store. Se guardan en build/screenshots/.
 //
 //   flutter test test/screenshots_test.dart
+@Tags(['screenshots'])
+@Timeout(Duration(minutes: 3))
+library;
+
+import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
@@ -86,14 +91,16 @@ Future<void> _shoot(WidgetTester tester, Widget app, String name) async {
   await tester.runAsync(() async {
     for (final e in find.byType(Image).evaluate()) {
       final w = e.widget as Image;
-      await precacheImage(w.image, e);
+      await precacheImage(w.image, e).timeout(const Duration(seconds: 15), onTimeout: () {
+        debugPrint('Imagen sin cargar en $name');
+      });
     }
   });
   await tester.pump(const Duration(milliseconds: 400));
   final boundary = tester.renderObject<RenderRepaintBoundary>(find.byKey(key));
   await tester.runAsync(() async {
-    final image = await boundary.toImage(pixelRatio: tester.view.devicePixelRatio);
-    final png = await image.toByteData(format: ui.ImageByteFormat.png);
+    final image = await boundary.toImage(pixelRatio: tester.view.devicePixelRatio).timeout(const Duration(seconds: 30));
+    final png = await image.toByteData(format: ui.ImageByteFormat.png).timeout(const Duration(seconds: 30));
     final out = File('build/screenshots/$name.png')..createSync(recursive: true);
     await out.writeAsBytes(Uint8List.view(png!.buffer));
   });

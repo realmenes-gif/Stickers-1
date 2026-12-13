@@ -44,7 +44,12 @@ jobs:
       - name: Pruebas
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg > /dev/null
-          flutter test
+          flutter test --exclude-tags screenshots
+
+      - name: Capturas para la Play Store
+        continue-on-error: true
+        timeout-minutes: 10
+        run: flutter test --tags screenshots --reporter expanded
 
       - name: Llave de firma
         env:
