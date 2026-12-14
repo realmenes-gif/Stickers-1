@@ -1,4 +1,7 @@
 import 'dart:async';
+import 'dart:convert';
+
+import 'package:crypto/crypto.dart';
 
 import 'package:flutter/foundation.dart';
 import 'package:in_app_purchase/in_app_purchase.dart';
@@ -120,6 +123,19 @@ class Premium extends ChangeNotifier {
   }
 
   Future<void> restore() => _iap.restorePurchases();
+
+  /// Huella SHA-256 del código de acceso para la revisión de Google Play.
+  /// El código en sí no está en el repositorio: solo en la declaración de acceso.
+  static const _reviewCodeHash = 'c4557cf9f3a024389e5c0d6e192294bb136011ac2bd94b572f62b806f569892a';
+
+  /// Canjea un código de acceso. Devuelve true si desbloqueó Premium.
+  Future<bool> redeemCode(String code) async {
+    final norm = code.trim().toUpperCase();
+    if (sha256.convert(utf8.encode(norm)).toString() != _reviewCodeHash) return false;
+    await Library.instance.setTestPremium(true);
+    notifyListeners();
+    return true;
+  }
 
   Future<void> setTestPremium(bool on) async {
     await Library.instance.setTestPremium(on);

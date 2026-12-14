@@ -86,6 +86,10 @@ class PremiumScreen extends StatelessWidget {
                   },
                   child: const Text('Ya pagué: restaurar compra'),
                 ),
+                TextButton(
+                  onPressed: () => _askCode(context, pm),
+                  child: const Text('Tengo un código'),
+                ),
                 if (pm.lastError != null) ...[
                   const SizedBox(height: 8),
                   Text(pm.lastError!, textAlign: TextAlign.center, style: const TextStyle(color: recordRed)),
@@ -112,4 +116,29 @@ class PremiumScreen extends StatelessWidget {
       ),
     );
   }
+}
+
+Future<void> _askCode(BuildContext context, Premium pm) async {
+  final ctrl = TextEditingController();
+  final code = await showDialog<String>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      title: const Text('Código de acceso'),
+      content: TextField(
+        controller: ctrl,
+        autofocus: true,
+        textCapitalization: TextCapitalization.characters,
+        decoration: const InputDecoration(hintText: 'Escribí el código'),
+        onSubmitted: (v) => Navigator.pop(ctx, v),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancelar')),
+        FilledButton(onPressed: () => Navigator.pop(ctx, ctrl.text), child: const Text('Canjear')),
+      ],
+    ),
+  );
+  if (code == null || code.trim().isEmpty || !context.mounted) return;
+  final ok = await pm.redeemCode(code);
+  if (!context.mounted) return;
+  showMessage(context, ok ? '¡Listo! Todo quedó desbloqueado.' : 'Ese código no es válido.');
 }
