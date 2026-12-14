@@ -13,6 +13,7 @@ class StickerItem {
     required this.file,
     required this.thumb,
     this.audio,
+    this.waSound,
     required this.emojis,
     required this.group,
     this.loopAudio = true,
@@ -23,7 +24,10 @@ class StickerItem {
   final String id;
   final String file; // <id>.webp, lo que se manda a WhatsApp
   final String thumb; // <id>.png, miniatura fija
-  final String? audio; // <id>.m4a, sonido guardado (WhatsApp aún no lo acepta desde otras apps)
+  final String? audio; // <id>.m4a, sonido del sticker (el que suena en la app)
+  /// <id>_wa.opus (o .m4a): el mismo sonido con el formato que pide WhatsApp.
+  /// Se crea al mandar el paquete (Library.repairForWhatsApp).
+  String? waSound;
   List<String> emojis;
   String group;
   bool loopAudio;
@@ -32,13 +36,14 @@ class StickerItem {
   Map<String, dynamic>? project;
 
   /// Todos los archivos del sticker dentro de la carpeta del paquete.
-  List<String> get allFiles => [file, thumb, if (audio != null) audio!, ...Projects.filesOf(project)];
+  List<String> get allFiles => [file, thumb, if (audio != null) audio!, if (waSound != null) waSound!, ...Projects.filesOf(project)];
 
   Map<String, dynamic> toJson() => {
         'id': id,
         'file': file,
         'thumb': thumb,
         'audio': audio,
+        'waSound': waSound,
         'emojis': emojis,
         'group': group,
         'loopAudio': loopAudio,
@@ -51,6 +56,7 @@ class StickerItem {
         file: j['file'] as String,
         thumb: j['thumb'] as String,
         audio: j['audio'] as String?,
+        waSound: j['waSound'] as String?,
         emojis: (j['emojis'] as List? ?? const []).cast<String>(),
         group: (j['group'] as String?) ?? '',
         loopAudio: (j['loopAudio'] as bool?) ?? true,
@@ -83,7 +89,11 @@ class StickerPack {
 
   bool get hasSound => stickers.any((s) => s.audio != null);
   bool get sentToWhatsApp => sentVersion > 0;
-  bool get hasPendingChanges => sentToWhatsApp && sentVersion != imageDataVersion;
+  /// También cuenta como pendiente un sticker con sonido que todavía no se
+  /// mandó con el formato de WhatsApp (paquetes hechos antes de que WhatsApp
+  /// aceptara sonidos).
+  bool get hasPendingChanges =>
+      sentToWhatsApp && (sentVersion != imageDataVersion || stickers.any((s) => s.audio != null && s.waSound == null));
   bool get readyForWhatsApp => stickers.length >= WaLimits.minStickersPerPack && tray != null;
   int get missing => (WaLimits.minStickersPerPack - stickers.length).clamp(0, WaLimits.minStickersPerPack);
 
@@ -333,6 +343,19 @@ class Library extends ChangeNotifier {
     if (p.tray == null || !await fileOf(p, p.tray!).exists()) {
       await _refreshTray(p);
       changed = true;
+    }
+    // Sonidos para WhatsApp: se hacen una vez por sticker (también para los
+    // stickers viejos que ya tenían sonido guardado).
+    for (final s in p.stickers) {
+      if (s.audio == null) continue;
+      if (s.waSound != null && await fileOf(p, s.waSound!).exists()) continue;
+      final src = fileOf(p, s.audio!);
+      if (!await src.exists()) continue;
+      final name = await Media.makeWhatsAppSound(src.path, packDir(p).path, s.id);
+      if (name != s.waSound) {
+        s.waSound = name;
+        changed = true;
+      }
     }
     if (changed) {
       p.imageDataVersion++;

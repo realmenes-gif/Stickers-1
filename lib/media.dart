@@ -16,6 +16,9 @@ class WaLimits {
   static const int safeAnimatedBytes = 490 * 1024; // margen de seguridad
   static const double maxAnimationSeconds = 10;
   static const double maxSoundSeconds = 5;
+  /// Límites de WhatsApp para el sonido de un sticker (desde dic. 2026).
+  static const double waSoundMaxSeconds = 10;
+  static const int waSoundMaxBytes = 1024 * 1024;
   static const int trayIcon = 96;
   static const int minStickersPerPack = 3;
   static const int maxStickersPerPack = 30;
@@ -710,6 +713,43 @@ class Media {
     }
 
     return RenderResult(webp: webp, thumb: thumb, audio: audio, bytes: bytes, seconds: s.clipSeconds, audioSeconds: audioSeconds);
+  }
+
+  /// Argumentos de FFmpeg para el sonido que se le manda a WhatsApp, con la
+  /// receta oficial (github.com/WhatsApp/stickers, «Sticker sounds»): mono,
+  /// volumen normalizado, Opus en Ogg sin huecos de tiempo, o AAC en .m4a sin
+  /// lista de edición si Opus no está disponible.
+  static List<String> waSoundArgs(String input, String output, {required bool opus}) => [
+        // Se corta un poco antes de 10 s: los codificadores agregan unos milisegundos.
+        '-y', '-i', input, '-vn', '-ac', '1', '-t', _n(WaLimits.waSoundMaxSeconds - 0.2),
+        if (opus) ...[
+          '-af', 'loudnorm,aresample=48000:async=1:first_pts=0',
+          '-c:a', 'libopus', '-b:a', '32k',
+        ] else ...[
+          '-af', 'loudnorm',
+          '-c:a', 'aac', '-b:a', '64k', '-use_editlist', '0',
+        ],
+        '-map_metadata', '-1', output,
+      ];
+
+  /// Crea el sonido para WhatsApp junto a [input] y devuelve el nombre del
+  /// archivo (sin carpeta), o null si no se pudo hacer uno válido. Si sale
+  /// null el sticker se manda sin sonido: un sonido malo haría que WhatsApp
+  /// rechace el paquete entero.
+  static Future<String?> makeWhatsAppSound(String input, String folder, String id) async {
+    for (final opus in [true, false]) {
+      final name = '${id}_wa.${opus ? 'opus' : 'm4a'}';
+      final out = '$folder/$name';
+      if (!await _run(waSoundArgs(input, out, opus: opus))) continue;
+      final f = File(out);
+      final bytes = await f.exists() ? await f.length() : 0;
+      final secs = await probeDuration(out);
+      if (bytes > 0 && bytes <= WaLimits.waSoundMaxBytes && secs > 0 && secs <= WaLimits.waSoundMaxSeconds) {
+        return name;
+      }
+      if (await f.exists()) await f.delete();
+    }
+    return null;
   }
 
   /// true si el archivo es un WebP animado (tiene el bloque ANIM al principio).

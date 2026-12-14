@@ -134,6 +134,7 @@ jobs:
           --build-number=${{ github.run_number }}
           --dart-define=BUILD_NUMBER=${{ github.run_number }}
           --dart-define=TEST_BUILD=true
+          --dart-define=PERSONAL_BUILD=true
 
       - name: Empaquetar IPA
         run: |

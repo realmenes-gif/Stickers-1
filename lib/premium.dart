@@ -35,6 +35,10 @@ class Premium extends ChangeNotifier {
   /// porque los pagos de Google solo funcionan con la app bajada de la Play Store.
   static const testBuild = bool.fromEnvironment('TEST_BUILD');
 
+  /// Compilación personal (el IPA para uso propio, fuera de la tienda): todo
+  /// desbloqueado y sin ninguna opción de pago en la app.
+  static const personalBuild = bool.fromEnvironment('PERSONAL_BUILD');
+
   final _iap = InAppPurchase.instance;
   StreamSubscription<List<PurchaseDetails>>? _sub;
   ProductDetails? product;
@@ -42,7 +46,7 @@ class Premium extends ChangeNotifier {
   bool busy = false;
   String? lastError;
 
-  bool get isPremium => Library.instance.premium || Library.instance.testPremium;
+  bool get isPremium => personalBuild || Library.instance.premium || Library.instance.testPremium;
 
   FreeStage get stage {
     if (isPremium) return FreeStage.full;
@@ -60,6 +64,7 @@ class Premium extends ChangeNotifier {
   bool get canCreatePack => isPremium || Library.instance.packs.length < freePacks;
 
   Future<void> init() async {
+    if (personalBuild) return; // sin tienda ni pagos
     _sub = _iap.purchaseStream.listen(_onPurchases, onError: (Object e) {
       lastError = '$e';
       notifyListeners();

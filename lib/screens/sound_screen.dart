@@ -193,7 +193,7 @@ class _SoundScreenState extends State<SoundScreen> {
                     ),
                     const SizedBox(height: 12),
                     Text(
-                      'El sonido se guarda con el sticker y lo podés escuchar en la app. WhatsApp todavía no permite que otras apps le manden stickers con sonido; en cuanto lo habilite, se incluirá.',
+                      'En WhatsApp el sonido suena cuando tocan el sticker (hace falta WhatsApp actualizado; en versiones viejas el sticker llega sin sonido).',
                       style: TextStyle(fontSize: 12, color: c.muted, height: 1.4),
                     ),
                   ],

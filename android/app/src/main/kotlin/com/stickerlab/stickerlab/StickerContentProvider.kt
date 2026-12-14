@@ -107,14 +107,17 @@ class StickerContentProvider : ContentProvider() {
             METADATA -> packCursor(packs())
             METADATA_SINGLE -> packCursor(packs().filter { it.getString("id") == uri.lastPathSegment })
             STICKERS -> {
-                val c = MatrixCursor(arrayOf("sticker_file_name", "sticker_emoji", "sticker_accessibility_text"))
+                val c = MatrixCursor(arrayOf("sticker_file_name", "sticker_emoji", "sticker_accessibility_text", "sticker_sound_file_name"))
                 val pack = packs().firstOrNull { it.getString("id") == uri.lastPathSegment }
                 val stickers = pack?.optJSONArray("stickers") ?: JSONArray()
                 for (i in 0 until stickers.length()) {
                     val s = stickers.getJSONObject(i)
                     val emojis = s.optJSONArray("emojis") ?: JSONArray()
                     val emojiList = (0 until emojis.length()).map { emojis.getString(it) }
-                    c.addRow(arrayOf<Any>(s.getString("file"), emojiList.joinToString(","), "Sticker ${emojiList.joinToString(" ")}"))
+                    // Sonido opcional (WhatsApp 2.26.48.10+). Vacío = sin sonido; solo si el archivo existe,
+                    // porque un sonido que no se puede leer hace que WhatsApp rechace el paquete.
+                    val sound = s.optString("waSound").takeIf { it.isNotBlank() && it != "null" && File(root(), "packs/${uri.lastPathSegment}/$it").exists() } ?: ""
+                    c.addRow(arrayOf<Any>(s.getString("file"), emojiList.joinToString(","), "Sticker ${emojiList.joinToString(" ")}", sound))
                 }
                 c.setNotificationUri(context!!.contentResolver, uri)
                 c
@@ -142,7 +145,12 @@ class StickerContentProvider : ContentProvider() {
         METADATA -> "vnd.android.cursor.dir/vnd.$authority.metadata"
         METADATA_SINGLE -> "vnd.android.cursor.item/vnd.$authority.metadata"
         STICKERS -> "vnd.android.cursor.dir/vnd.$authority.stickers"
-        ASSET -> if (uri.lastPathSegment?.endsWith(".png") == true) "image/png" else "image/webp"
+        ASSET -> when {
+            uri.lastPathSegment?.endsWith(".png") == true -> "image/png"
+            uri.lastPathSegment?.endsWith(".opus") == true -> "audio/ogg"
+            uri.lastPathSegment?.endsWith(".m4a") == true -> "audio/mp4"
+            else -> "image/webp"
+        }
         else -> null
     }
 

@@ -41,8 +41,10 @@ class SendResult {
 /// lanza la pantalla de confirmación. iOS: se pasa el paquete completo por el
 /// portapapeles, como pide la integración oficial de WhatsApp.
 ///
-/// El sonido NO se manda todavía: WhatsApp aún no tiene API de stickers con sonido
-/// para apps de terceros. Cuando la publique, se agrega aquí.
+/// Sonido: desde dic. 2026 WhatsApp acepta un sonido por sticker (WhatsApp
+/// 2.26.48.10+ en Android, 2.26.48.23+ en iOS; las versiones viejas lo ignoran).
+/// Android lo lee del ContentProvider (columna sticker_sound_file_name) e iOS lo
+/// recibe en el JSON como sound_data.
 class WhatsAppStickers {
   static const _channel = MethodChannel('stickerlab/whatsapp');
 
@@ -116,7 +118,10 @@ class WhatsAppStickers {
     final stickers = <Map<String, dynamic>>[];
     for (final s in p.stickers) {
       final bytes = await lib.fileOf(p, s.file).readAsBytes();
-      stickers.add({'image_data': base64Encode(bytes), 'emojis': s.emojis});
+      final entry = <String, dynamic>{'image_data': base64Encode(bytes), 'emojis': s.emojis};
+      final snd = s.waSound == null ? null : lib.fileOf(p, s.waSound!);
+      if (snd != null && await snd.exists()) entry['sound_data'] = base64Encode(await snd.readAsBytes());
+      stickers.add(entry);
     }
     final map = {
       'identifier': p.id,

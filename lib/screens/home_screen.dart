@@ -158,6 +158,7 @@ class HomeScreen extends StatelessWidget {
                         ],
                       ),
                     ),
+                    if (!Premium.personalBuild)
                     ListenableBuilder(
                       listenable: Premium.instance,
                       builder: (context, _) => OutlinedButton.icon(
