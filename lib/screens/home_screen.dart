@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 
 import '../media.dart';
@@ -10,6 +11,7 @@ import '../premium.dart';
 import '../projects.dart';
 import 'premium_screen.dart';
 import '../theme.dart';
+import '../tiktok.dart';
 import '../updates.dart';
 import '../widgets.dart';
 import 'editor_screen.dart';
@@ -29,7 +31,9 @@ class HomeScreen extends StatelessWidget {
     try {
       path = await pick();
     } catch (e) {
-      if (context.mounted) showMessage(context, 'No se pudo abrir el archivo: $e');
+      if (context.mounted) {
+        showMessage(context, e is Exception ? e.toString().replaceFirst('Exception: ', '') : 'No se pudo abrir el archivo: $e');
+      }
       return;
     }
     if (path == null || !context.mounted) return;
@@ -59,6 +63,56 @@ class HomeScreen extends StatelessWidget {
       if (!context.mounted) return;
       Navigator.of(context).pop();
       showMessage(context, e.toString());
+    }
+  }
+
+  /// TikTok (solo IPA personal): pide el link, baja el video y lo devuelve.
+  static Future<String?> _pickTikTok(BuildContext context) async {
+    final clip = (await Clipboard.getData(Clipboard.kTextPlain))?.text ?? '';
+    if (!context.mounted) return null;
+    final ctrl = TextEditingController(text: TikTok.findLink(clip) ?? '');
+    final text = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Video de TikTok'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text('En TikTok tocá Compartir › Copiar enlace y pegalo aquí. Después elegís el pedazo del video.'),
+            const SizedBox(height: 12),
+            TextField(
+              controller: ctrl,
+              autofocus: ctrl.text.isEmpty,
+              keyboardType: TextInputType.url,
+              decoration: const InputDecoration(hintText: 'https://vm.tiktok.com/…', border: OutlineInputBorder()),
+              onSubmitted: (v) => Navigator.pop(ctx, v),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancelar')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, ctrl.text), child: const Text('Bajar video')),
+        ],
+      ),
+    );
+    if (text == null || !context.mounted) return null;
+    final link = TikTok.findLink(text);
+    if (link == null) throw Exception('Ese no parece un link de TikTok.');
+    showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => const PopScope(
+        canPop: false,
+        child: AlertDialog(
+          content: Row(children: [CircularProgressIndicator(), SizedBox(width: 20), Expanded(child: Text('Bajando el video de TikTok…'))]),
+        ),
+      ),
+    );
+    try {
+      return await TikTok.download(link);
+    } finally {
+      if (context.mounted) Navigator.of(context).pop();
     }
   }
 
@@ -197,6 +251,11 @@ class HomeScreen extends StatelessWidget {
                     _SourceButton(icon: Icons.folder_open_outlined, label: 'Archivo', onTap: () => startFrom(context, _pickAnyFile)),
                     const SizedBox(width: 10),
                     _SourceButton(icon: Icons.emoji_emotions_outlined, label: 'Sticker', onTap: () => _editWhatsAppSticker(context)),
+                    // Solo en el IPA personal: bajar un video de TikTok con su link.
+                    if (Premium.personalBuild) ...[
+                      const SizedBox(width: 10),
+                      _SourceButton(icon: Icons.link, label: 'TikTok', onTap: () => startFrom(context, () => _pickTikTok(context))),
+                    ],
                   ],
                 ),
                 const SizedBox(height: 26),
