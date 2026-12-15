@@ -46,6 +46,14 @@ class SendResult {
 /// Android lo lee del ContentProvider (columna sticker_sound_file_name) e iOS lo
 /// recibe en el JSON como sound_data.
 class WhatsAppStickers {
+  /// En iPhone WhatsApp no tiene forma de actualizar un paquete de otra app:
+  /// cada envío lo agrega de nuevo (los links de tienda no sirven de llave y
+  /// WhatsApp rechaza un link de App Store que no sea de una app publicada).
+  static bool get resendDuplicates => Platform.isIOS;
+  static const resendTip =
+      'En iPhone, WhatsApp puede agregar el paquete otra vez en lugar de actualizarlo. Si te queda repetido, '
+      'borrá el viejo en WhatsApp: Stickers › ⚙️/Mis stickers › Editar › quitar el paquete anterior.';
+
   static const _channel = MethodChannel('stickerlab/whatsapp');
 
   static Future<SendResult> sendPack(StickerPack p) async {
@@ -130,12 +138,6 @@ class WhatsAppStickers {
       'tray_image': base64Encode(tray),
       'animated_sticker_pack': true,
       'stickers': stickers,
-      // En iPhone WhatsApp no sabe qué app le mandó el paquete (llega por el
-      // portapapeles): estos links, siempre iguales, son parte de cómo reconoce
-      // que es el mismo paquete y lo actualiza en vez de agregar otro. La app
-      // de muestra oficial de WhatsApp siempre los manda.
-      'ios_app_store_link': 'https://realmenes-gif.github.io/Stickers-1/',
-      'android_play_store_link': 'https://play.google.com/store/apps/details?id=com.stickerlab.stickerlab',
     };
     return Uint8List.fromList(utf8.encode(jsonEncode(map)));
   }

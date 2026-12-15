@@ -67,6 +67,20 @@ class _PackScreenState extends State<PackScreen> {
     final p = pack;
     if (p == null) return;
     await _saveInfo();
+    if (WhatsAppStickers.resendDuplicates && p.sentToWhatsApp && mounted) {
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Actualizar en iPhone'),
+          content: const Text(WhatsAppStickers.resendTip),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancelar')),
+            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Mandar')),
+          ],
+        ),
+      );
+      if (ok != true || !mounted) return;
+    }
     setState(() => _sending = true);
     final r = await WhatsAppStickers.sendPack(p);
     if (!mounted) return;

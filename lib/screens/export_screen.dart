@@ -139,8 +139,10 @@ class _ExportScreenState extends State<ExportScreen> {
             : 'Guardado en «${pack.name}». Cuando quieras, mandalo desde el paquete.';
         if (pack.missing > 0) msg += ' (WhatsApp pide al menos ${WaLimits.minStickersPerPack}: te faltan ${pack.missing}).';
       } else if (pack.readyForWhatsApp) {
+        final wasSent = pack.sentToWhatsApp;
         final res = await WhatsAppStickers.sendPack(pack);
         msg = res.message(pack);
+        if (wasSent && WhatsAppStickers.resendDuplicates) msg += ' ${WhatsAppStickers.resendTip}';
       } else {
         msg = 'Guardado en «${pack.name}». WhatsApp pide al menos ${WaLimits.minStickersPerPack} stickers por paquete: '
             'te faltan ${pack.missing} para mandarlo.';
