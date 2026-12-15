@@ -715,6 +715,35 @@ class Media {
     return RenderResult(webp: webp, thumb: thumb, audio: audio, bytes: bytes, seconds: s.clipSeconds, audioSeconds: audioSeconds);
   }
 
+  /// Forma de onda de un audio (o del audio de un video): [bars] valores de 0 a 1
+  /// a lo largo de todo el archivo. Lista vacía si no tiene audio.
+  static Future<List<double>> waveform(String path, {int bars = 160}) async {
+    final dir = await workDir();
+    final out = '${dir.path}/wf_${randomId()}.raw';
+    final ok = await _run(['-y', '-i', path, '-vn', '-ac', '1', '-ar', '4000', '-f', 's16le', '-acodec', 'pcm_s16le', out]);
+    final f = File(out);
+    if (!ok || !await f.exists()) return [];
+    final bytes = await f.readAsBytes();
+    await f.delete();
+    final data = ByteData.sublistView(bytes);
+    final n = bytes.length ~/ 2;
+    if (n < bars) return [];
+    final peaks = List<double>.filled(bars, 0);
+    final per = n / bars;
+    for (var b = 0; b < bars; b++) {
+      final from = (b * per).floor(), to = min(n, ((b + 1) * per).floor());
+      var peak = 0;
+      for (var i = from; i < to; i++) {
+        final v = data.getInt16(i * 2, Endian.little).abs();
+        if (v > peak) peak = v;
+      }
+      peaks[b] = peak.toDouble();
+    }
+    final top = peaks.reduce(max);
+    if (top <= 0) return List<double>.filled(bars, 0);
+    return [for (final p in peaks) sqrt(p / top)]; // raíz: que lo bajito también se vea
+  }
+
   /// Argumentos de FFmpeg para el sonido que se le manda a WhatsApp, con la
   /// receta oficial (github.com/WhatsApp/stickers, «Sticker sounds»): mono,
   /// volumen normalizado, Opus en Ogg sin huecos de tiempo, o AAC en .m4a sin

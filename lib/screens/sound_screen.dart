@@ -1,10 +1,12 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:math';
 
 import 'package:audioplayers/audioplayers.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:record/record.dart';
+import 'package:video_player/video_player.dart';
 
 import '../media.dart';
 import '../theme.dart';
@@ -33,6 +35,15 @@ class _SoundScreenState extends State<SoundScreen> {
   final List<double> _levels = [];
   String? _fileName;
 
+  // Vista previa: el video del sticker y la línea de tiempo con el sonido.
+  VideoPlayerController? _video;
+  List<double> _wave = const [];
+  String? _waveFor;
+  bool _waveLoading = false;
+  double? _playhead; // segundos desde que empezó la vista previa
+  Timer? _headTimer;
+  final _clock = Stopwatch();
+
   EditSpec get s => widget.spec;
 
   @override
@@ -40,7 +51,90 @@ class _SoundScreenState extends State<SoundScreen> {
     super.initState();
     if (s.audioMode == AudioMode.none && s.hasAudio) s.audioMode = AudioMode.video;
     _player.onPlayerComplete.listen((_) {
-      if (mounted) setState(() => _playing = false);
+      if (mounted) _stopPreview();
+    });
+    if (!s.isImage) {
+      final v = VideoPlayerController.file(File(s.source));
+      _video = v;
+      v.initialize().then((_) async {
+        await v.setVolume(0);
+        await v.setPlaybackSpeed(s.speed);
+        await v.seekTo(_d(s.start));
+        await v.play();
+        v.addListener(_loopVideo);
+        if (mounted) setState(() {});
+      });
+    }
+    _loadWave();
+  }
+
+  Duration _d(double sec) => Duration(milliseconds: (sec * 1000).round());
+
+  void _loopVideo() {
+    final v = _video;
+    if (v == null || !v.value.isInitialized) return;
+    final pos = v.value.position.inMilliseconds / 1000;
+    if (pos >= s.end || pos < s.start - 0.3 || v.value.isCompleted) {
+      v.seekTo(_d(s.start));
+      if (!v.value.isPlaying) v.play();
+    }
+  }
+
+  /// De dónde sale el sonido y cuánto dura ese archivo completo.
+  (String?, double) get _soundFile => switch (s.audioMode) {
+        AudioMode.video => (s.source, s.duration),
+        AudioMode.file || AudioMode.record => (s.audioSource, s.audioDuration),
+        AudioMode.none => (null, 0),
+      };
+
+  /// El tramo del archivo de sonido que va en el sticker (en segundos del archivo).
+  (double, double) get _soundWindow {
+    if (s.audioMode == AudioMode.video) {
+      return (s.start, min(s.end, s.start + WaLimits.maxSoundSeconds * s.speed));
+    }
+    final len = min(WaLimits.maxSoundSeconds, s.audioDuration);
+    return (s.audioStart, s.audioStart + len);
+  }
+
+  /// Cuánto dura el sonido del sticker (lo que se escucha).
+  double get _soundSeconds {
+    final (a, b) = _soundWindow;
+    return s.audioMode == AudioMode.video ? (b - a) / s.speed : b - a;
+  }
+
+  Future<void> _loadWave() async {
+    final (file, _) = _soundFile;
+    if (file == null) {
+      setState(() => _wave = const []);
+      return;
+    }
+    if (file == _waveFor) return;
+    setState(() {
+      _waveFor = file;
+      _waveLoading = true;
+    });
+    final w = await Media.waveform(file);
+    if (!mounted || _waveFor != file) return;
+    setState(() {
+      _wave = w;
+      _waveLoading = false;
+    });
+  }
+
+  void _setVideoRange(RangeValues r) {
+    var start = r.start, end = r.end;
+    final maxRaw = WaLimits.maxAnimationSeconds * s.speed;
+    if (end - start > maxRaw) {
+      if ((start - s.start).abs() > 0.001) {
+        end = start + maxRaw;
+      } else {
+        start = end - maxRaw;
+      }
+    }
+    if (end - start < 0.3) return;
+    setState(() {
+      s.start = start;
+      s.end = end;
     });
   }
 
@@ -49,6 +143,9 @@ class _SoundScreenState extends State<SoundScreen> {
     _ampSub?.cancel();
     _ticker?.cancel();
     _previewStop?.cancel();
+    _headTimer?.cancel();
+    _video?.removeListener(_loopVideo);
+    _video?.dispose();
     _recorder.dispose();
     _player.dispose();
     super.dispose();
@@ -94,6 +191,7 @@ class _SoundScreenState extends State<SoundScreen> {
         _fileName = null;
       }
     });
+    _loadWave();
   }
 
   Future<void> _pickAudio() async {
@@ -110,6 +208,7 @@ class _SoundScreenState extends State<SoundScreen> {
         s.audioDuration = dur;
         _fileName = f!.name;
       });
+      _loadWave();
     } catch (e) {
       if (mounted) showMessage(context, e.toString());
     } finally {
@@ -117,20 +216,50 @@ class _SoundScreenState extends State<SoundScreen> {
     }
   }
 
+  /// Escuchar: el sonido elegido junto con el video del sticker, con una raya
+  /// que avanza por la línea de tiempo.
   Future<void> _togglePreview() async {
     if (_playing) return _stopPreview();
-    final src = s.audioSource;
-    if (src == null) return;
-    await _player.setVolume(s.volume.clamp(0.0, 1.0));
-    await _player.play(DeviceFileSource(src), position: Duration(milliseconds: (s.audioStart * 1000).round()));
-    _previewStop = Timer(const Duration(seconds: 5), _stopPreview);
-    setState(() => _playing = true);
+    final (file, _) = _soundFile;
+    if (file == null) return;
+    final v = _video;
+    final vol = s.volume.clamp(0.0, 1.0);
+    if (v != null && v.value.isInitialized) {
+      await v.seekTo(_d(s.start));
+      await v.play();
+    }
+    if (s.audioMode == AudioMode.video && v != null) {
+      await v.setVolume(vol);
+    } else {
+      await _player.setVolume(vol);
+      await _player.play(DeviceFileSource(file), position: _d(s.audioStart));
+    }
+    final secs = _soundSeconds;
+    _previewStop = Timer(_d(secs), _stopPreview);
+    _clock
+      ..reset()
+      ..start();
+    _headTimer = Timer.periodic(const Duration(milliseconds: 40), (_) {
+      if (mounted) setState(() => _playhead = min(secs, _clock.elapsedMilliseconds / 1000));
+    });
+    setState(() {
+      _playing = true;
+      _playhead = 0;
+    });
   }
 
   Future<void> _stopPreview() async {
     _previewStop?.cancel();
+    _headTimer?.cancel();
+    _clock.stop();
     await _player.stop();
-    if (mounted) setState(() => _playing = false);
+    await _video?.setVolume(0);
+    if (mounted) {
+      setState(() {
+        _playing = false;
+        _playhead = null;
+      });
+    }
   }
 
   void _setMode(AudioMode m) {
@@ -143,6 +272,7 @@ class _SoundScreenState extends State<SoundScreen> {
         _fileName = null;
       }
     });
+    _loadWave();
   }
 
   bool get _canContinue =>
@@ -167,9 +297,15 @@ class _SoundScreenState extends State<SoundScreen> {
               child: ListView(
                 padding: const EdgeInsets.fromLTRB(20, 4, 20, 16),
                 children: [
+                  _stickerPreview(c),
+                  const SizedBox(height: 14),
                   PillTabs<AudioMode>(items: modes, value: s.audioMode, onChanged: _setMode),
-                  const SizedBox(height: 20),
+                  const SizedBox(height: 16),
                   _modeBody(c),
+                  if (s.audioMode != AudioMode.none) ...[
+                    const SizedBox(height: 16),
+                    _timeline(c),
+                  ],
                   if (s.audioMode != AudioMode.none) ...[
                     const SizedBox(height: 20),
                     SectionCard(
@@ -233,7 +369,7 @@ class _SoundScreenState extends State<SoundScreen> {
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 const Text('Audio original del video', style: TextStyle(fontWeight: FontWeight.w600)),
                 const SizedBox(height: 2),
-                Text('Se usa el mismo tramo que recortaste (máximo 5 s).', style: TextStyle(fontSize: 13, color: c.muted)),
+                Text('Suena el mismo tramo del video (máximo 5 s). Movés el recorte abajo.', style: TextStyle(fontSize: 13, color: c.muted)),
               ]),
             ),
           ]),
@@ -257,18 +393,6 @@ class _SoundScreenState extends State<SoundScreen> {
                   child: Text(f, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: c.soft)),
                 ),
             ]),
-            if (s.audioSource != null && s.audioDuration > WaLimits.maxSoundSeconds) ...[
-              const SizedBox(height: 14),
-              Text('Desde ${s.audioStart.toStringAsFixed(1)} s hasta ${(s.audioStart + WaLimits.maxSoundSeconds).toStringAsFixed(1)} s',
-                  style: const TextStyle(fontWeight: FontWeight.w600)),
-              Slider(
-                value: s.audioStart,
-                min: 0,
-                max: s.audioDuration - WaLimits.maxSoundSeconds,
-                onChanged: (v) => setState(() => s.audioStart = v),
-              ),
-            ],
-            if (s.audioSource != null) _previewButton(),
           ],
         );
       case AudioMode.record:
@@ -323,20 +447,187 @@ class _SoundScreenState extends State<SoundScreen> {
               _recording ? 'Grabando… se detiene sola a los 5 s' : (s.audioSource == null ? 'Tocá para grabar (máximo 5 s)' : 'Grabación lista. Tocá para grabar de nuevo.'),
               style: TextStyle(fontSize: 13, color: c.muted),
             ),
-            if (s.audioSource != null && !_recording) ...[const SizedBox(height: 8), _previewButton()],
           ],
         );
     }
   }
 
-  Widget _previewButton() => Padding(
-        padding: const EdgeInsets.only(top: 8),
-        child: Center(
-          child: OutlinedButton.icon(
-            onPressed: _togglePreview,
-            icon: Icon(_playing ? Icons.stop_rounded : Icons.play_arrow_rounded),
-            label: Text(_playing ? 'Detener' : 'Escuchar'),
+  String _fmt(double sec) {
+    final m = sec ~/ 60;
+    final r = sec - m * 60;
+    return '$m:${r.toStringAsFixed(1).padLeft(4, '0')}';
+  }
+
+  /// El video (o la foto) del sticker arriba, para ver qué se va a escuchar.
+  Widget _stickerPreview(SLColors c) {
+    final v = _video;
+    Widget child;
+    if (s.isImage) {
+      child = Image.file(File(s.renderSource ?? s.source), fit: BoxFit.contain);
+    } else if (v != null && v.value.isInitialized) {
+      child = FittedBox(fit: BoxFit.contain, child: SizedBox(width: v.value.size.width, height: v.value.size.height, child: VideoPlayer(v)));
+    } else {
+      child = const Center(child: CircularProgressIndicator());
+    }
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(20),
+      child: Container(height: 210, color: Colors.black, alignment: Alignment.center, child: child),
+    );
+  }
+
+  /// Video y sonido en el mismo lugar: arriba el tramo del video, abajo la forma
+  /// de onda con el pedazo de sonido que va en el sticker resaltado.
+  Widget _timeline(SLColors c) {
+    final (file, fileSecs) = _soundFile;
+    final (a, b) = _soundWindow;
+    final canDrag = s.audioMode != AudioMode.video && s.audioSource != null && s.audioDuration > WaLimits.maxSoundSeconds;
+    return SectionCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (!s.isImage) ...[
+            Row(children: [
+              Icon(Icons.movie_outlined, size: 18, color: c.violet),
+              const SizedBox(width: 6),
+              const Text('Video', style: TextStyle(fontWeight: FontWeight.w600)),
+              const Spacer(),
+              Text('${_fmt(s.start)} – ${_fmt(s.end)} · ', style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+              Text('${s.clipSeconds.toStringAsFixed(1)} s', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: c.accentText)),
+            ]),
+            RangeSlider(
+              values: RangeValues(s.start, s.end),
+              min: 0,
+              max: max(s.duration, 0.5),
+              onChanged: _playing ? null : _setVideoRange,
+              onChangeEnd: (_) => _video?.seekTo(_d(s.start)),
+            ),
+          ],
+          Row(children: [
+            Icon(Icons.graphic_eq_rounded, size: 18, color: c.violet),
+            const SizedBox(width: 6),
+            const Text('Sonido', style: TextStyle(fontWeight: FontWeight.w600)),
+            const Spacer(),
+            if (file != null) ...[
+              Text('${_fmt(a)} – ${_fmt(b)} · ', style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+              Text('${_soundSeconds.toStringAsFixed(1)} s', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: c.accentText)),
+            ],
+          ]),
+          const SizedBox(height: 8),
+          if (file == null)
+            Text(s.audioMode == AudioMode.record ? 'Grabá un sonido para verlo aquí.' : 'Elegí un audio para verlo aquí.',
+                style: TextStyle(fontSize: 13, color: c.muted))
+          else
+            LayoutBuilder(builder: (context, box) {
+              final w = box.maxWidth;
+              final total = max(fileSecs, 0.1);
+              return GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onHorizontalDragUpdate: canDrag && !_playing
+                    ? (d) => setState(() {
+                          final len = min(WaLimits.maxSoundSeconds, s.audioDuration);
+                          s.audioStart = (s.audioStart + d.delta.dx / w * total).clamp(0.0, s.audioDuration - len);
+                        })
+                    : null,
+                onTapDown: canDrag && !_playing
+                    ? (d) => setState(() {
+                          final len = min(WaLimits.maxSoundSeconds, s.audioDuration);
+                          s.audioStart = (d.localPosition.dx / w * total - len / 2).clamp(0.0, s.audioDuration - len);
+                        })
+                    : null,
+                child: SizedBox(
+                  height: 64,
+                  width: w,
+                  child: _waveLoading
+                      ? const Center(child: SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2)))
+                      : CustomPaint(
+                          painter: _WavePainter(
+                            wave: _wave,
+                            from: a / total,
+                            to: b / total,
+                            // la raya avanza en segundos del archivo
+                            head: _playhead == null
+                                ? null
+                                : (a + _playhead! * (s.audioMode == AudioMode.video ? s.speed : 1)) / total,
+                            on: c.violet,
+                            off: c.line,
+                            window: c.violet.withValues(alpha: 0.14),
+                            headColor: recordRed,
+                          ),
+                        ),
+                ),
+              );
+            }),
+          const SizedBox(height: 6),
+          Text(
+            s.audioMode == AudioMode.video
+                ? 'Lo resaltado es lo que se escucha: sigue al recorte del video.'
+                : canDrag
+                    ? 'Arrastrá sobre la onda para elegir qué parte se escucha (5 s).'
+                    : 'Lo resaltado es lo que se escucha.',
+            style: TextStyle(fontSize: 12, color: c.muted),
           ),
-        ),
-      );
+          if (file != null) ...[
+            const SizedBox(height: 8),
+            Center(
+              child: OutlinedButton.icon(
+                onPressed: _recording ? null : _togglePreview,
+                icon: Icon(_playing ? Icons.stop_rounded : Icons.play_arrow_rounded),
+                label: Text(_playing ? 'Detener' : (s.isImage ? 'Escuchar' : 'Ver con el sonido')),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _WavePainter extends CustomPainter {
+  _WavePainter({
+    required this.wave,
+    required this.from,
+    required this.to,
+    required this.head,
+    required this.on,
+    required this.off,
+    required this.window,
+    required this.headColor,
+  });
+  final List<double> wave;
+  final double from, to;
+  final double? head;
+  final Color on, off, window, headColor;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final x0 = from.clamp(0.0, 1.0) * size.width, x1 = to.clamp(0.0, 1.0) * size.width;
+    canvas.drawRRect(RRect.fromLTRBR(x0, 0, x1, size.height, const Radius.circular(8)), Paint()..color = window);
+    final n = wave.isEmpty ? 60 : wave.length;
+    final step = size.width / n;
+    final bar = Paint()..strokeCap = StrokeCap.round;
+    bar.strokeWidth = max(1.5, step * 0.6);
+    for (var i = 0; i < n; i++) {
+      final x = (i + 0.5) * step;
+      final v = wave.isEmpty ? 0.08 : max(0.06, wave[i]);
+      final h = v * (size.height - 8);
+      bar.color = (x >= x0 && x <= x1) ? on : off;
+      canvas.drawLine(Offset(x, size.height / 2 - h / 2), Offset(x, size.height / 2 + h / 2), bar);
+    }
+    final edge = Paint()
+      ..color = on
+      ..strokeWidth = 3
+      ..strokeCap = StrokeCap.round;
+    canvas.drawLine(Offset(x0, 2), Offset(x0, size.height - 2), edge);
+    canvas.drawLine(Offset(x1, 2), Offset(x1, size.height - 2), edge);
+    if (head != null) {
+      final hx = head!.clamp(0.0, 1.0) * size.width;
+      canvas.drawLine(Offset(hx, 0), Offset(hx, size.height), Paint()
+        ..color = headColor
+        ..strokeWidth = 2.5);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_WavePainter o) =>
+      o.wave != wave || o.from != from || o.to != to || o.head != head || o.on != on || o.off != off;
 }
