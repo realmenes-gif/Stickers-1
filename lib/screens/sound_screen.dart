@@ -44,6 +44,12 @@ class _SoundScreenState extends State<SoundScreen> {
   Timer? _headTimer;
   final _clock = Stopwatch();
 
+  // Vista del sticker como va a quedar (recorte, contorno, texto, borde).
+  String? _motion;
+  bool _motionBusy = false;
+  int _motionKey = 0;
+  int _motionToken = 0;
+
   EditSpec get s => widget.spec;
 
   @override
@@ -66,6 +72,45 @@ class _SoundScreenState extends State<SoundScreen> {
       });
     }
     _loadWave();
+    _makeMotion();
+  }
+
+  Future<void> _makeMotion() async {
+    final token = ++_motionToken;
+    setState(() => _motionBusy = true);
+    final out = await Media.renderMotionPreview(s);
+    if (!mounted || token != _motionToken) return;
+    setState(() {
+      if (out != null) _motion = out;
+      _motionBusy = false;
+      _motionKey++;
+    });
+  }
+
+  /// Vuelve a empezar la animación desde el primer cuadro (para que coincida con el sonido).
+  void _restartMotion() {
+    final m = _motion;
+    if (m == null) return;
+    FileImage(File(m)).evict();
+    setState(() => _motionKey++);
+  }
+
+  void _setVideoSpeed(double v) {
+    setState(() {
+      s.speed = v;
+      final maxRaw = WaLimits.maxAnimationSeconds * v;
+      if (s.end - s.start > maxRaw) s.end = s.start + maxRaw;
+    });
+    _video?.setPlaybackSpeed(v);
+    _makeMotion();
+  }
+
+  void _setAudioSpeed(double v) {
+    setState(() {
+      s.audioSpeed = v;
+      final len = _fileWindowLen;
+      if (s.audioStart + len > s.audioDuration) s.audioStart = max(0, s.audioDuration - len);
+    });
   }
 
   Duration _d(double sec) => Duration(milliseconds: (sec * 1000).round());
@@ -92,14 +137,16 @@ class _SoundScreenState extends State<SoundScreen> {
     if (s.audioMode == AudioMode.video) {
       return (s.start, min(s.end, s.start + WaLimits.maxSoundSeconds * s.speed));
     }
-    final len = min(WaLimits.maxSoundSeconds, s.audioDuration);
-    return (s.audioStart, s.audioStart + len);
+    return (s.audioStart, s.audioStart + _fileWindowLen);
   }
 
   /// Cuánto dura el sonido del sticker (lo que se escucha).
+  /// Cuántos segundos del archivo caben en los 5 s del sticker (más si se acelera).
+  double get _fileWindowLen => min(WaLimits.maxSoundSeconds * s.audioSpeed, s.audioDuration);
+
   double get _soundSeconds {
     final (a, b) = _soundWindow;
-    return s.audioMode == AudioMode.video ? (b - a) / s.speed : b - a;
+    return (b - a) / (s.audioMode == AudioMode.video ? s.speed : s.audioSpeed);
   }
 
   Future<void> _loadWave() async {
@@ -233,7 +280,9 @@ class _SoundScreenState extends State<SoundScreen> {
     } else {
       await _player.setVolume(vol);
       await _player.play(DeviceFileSource(file), position: _d(s.audioStart));
+      await _player.setPlaybackRate(s.audioSpeed);
     }
+    _restartMotion();
     final secs = _soundSeconds;
     _previewStop = Timer(_d(secs), _stopPreview);
     _clock
@@ -461,17 +510,46 @@ class _SoundScreenState extends State<SoundScreen> {
   /// El video (o la foto) del sticker arriba, para ver qué se va a escuchar.
   Widget _stickerPreview(SLColors c) {
     final v = _video;
+    final m = _motion;
     Widget child;
-    if (s.isImage) {
+    if (m != null) {
+      child = Checkerboard(
+        dark: true,
+        radius: 0,
+        child: Padding(
+          padding: const EdgeInsets.all(8),
+          child: Image.file(File(m), key: ValueKey(_motionKey), fit: BoxFit.contain, gaplessPlayback: true),
+        ),
+      );
+    } else if (s.isImage) {
       child = Image.file(File(s.renderSource ?? s.source), fit: BoxFit.contain);
     } else if (v != null && v.value.isInitialized) {
       child = FittedBox(fit: BoxFit.contain, child: SizedBox(width: v.value.size.width, height: v.value.size.height, child: VideoPlayer(v)));
     } else {
-      child = const Center(child: CircularProgressIndicator());
+      child = const SizedBox();
     }
     return ClipRRect(
       borderRadius: BorderRadius.circular(20),
-      child: Container(height: 210, color: Colors.black, alignment: Alignment.center, child: child),
+      child: SizedBox(
+        height: 220,
+        child: Stack(fit: StackFit.expand, children: [
+          ColoredBox(color: Colors.black, child: m != null ? child : Center(child: child)),
+          if (_motionBusy)
+            Positioned(
+              left: 10,
+              bottom: 10,
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                decoration: BoxDecoration(color: Colors.black54, borderRadius: BorderRadius.circular(12)),
+                child: const Row(mainAxisSize: MainAxisSize.min, children: [
+                  SizedBox(width: 12, height: 12, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white)),
+                  SizedBox(width: 8),
+                  Text('Preparando la vista del sticker…', style: TextStyle(color: Colors.white, fontSize: 12)),
+                ]),
+              ),
+            ),
+        ]),
+      ),
     );
   }
 
@@ -480,7 +558,7 @@ class _SoundScreenState extends State<SoundScreen> {
   Widget _timeline(SLColors c) {
     final (file, fileSecs) = _soundFile;
     final (a, b) = _soundWindow;
-    final canDrag = s.audioMode != AudioMode.video && s.audioSource != null && s.audioDuration > WaLimits.maxSoundSeconds;
+    final canDrag = s.audioMode != AudioMode.video && s.audioSource != null && s.audioDuration > _fileWindowLen + 0.05;
     return SectionCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -499,8 +577,19 @@ class _SoundScreenState extends State<SoundScreen> {
               min: 0,
               max: max(s.duration, 0.5),
               onChanged: _playing ? null : _setVideoRange,
-              onChangeEnd: (_) => _video?.seekTo(_d(s.start)),
+              onChangeEnd: (_) {
+                _video?.seekTo(_d(s.start));
+                _makeMotion();
+              },
             ),
+            Text('Velocidad del video', style: TextStyle(fontSize: 13, color: c.muted)),
+            const SizedBox(height: 6),
+            PillTabs<double>(
+              items: const [(0.5, '0.5×'), (1.0, '1×'), (1.5, '1.5×'), (2.0, '2×')],
+              value: s.speed,
+              onChanged: _playing ? (_) {} : _setVideoSpeed,
+            ),
+            const SizedBox(height: 14),
           ],
           Row(children: [
             Icon(Icons.graphic_eq_rounded, size: 18, color: c.violet),
@@ -524,13 +613,13 @@ class _SoundScreenState extends State<SoundScreen> {
                 behavior: HitTestBehavior.opaque,
                 onHorizontalDragUpdate: canDrag && !_playing
                     ? (d) => setState(() {
-                          final len = min(WaLimits.maxSoundSeconds, s.audioDuration);
+                          final len = _fileWindowLen;
                           s.audioStart = (s.audioStart + d.delta.dx / w * total).clamp(0.0, s.audioDuration - len);
                         })
                     : null,
                 onTapDown: canDrag && !_playing
                     ? (d) => setState(() {
-                          final len = min(WaLimits.maxSoundSeconds, s.audioDuration);
+                          final len = _fileWindowLen;
                           s.audioStart = (d.localPosition.dx / w * total - len / 2).clamp(0.0, s.audioDuration - len);
                         })
                     : null,
@@ -547,7 +636,7 @@ class _SoundScreenState extends State<SoundScreen> {
                             // la raya avanza en segundos del archivo
                             head: _playhead == null
                                 ? null
-                                : (a + _playhead! * (s.audioMode == AudioMode.video ? s.speed : 1)) / total,
+                                : (a + _playhead! * (s.audioMode == AudioMode.video ? s.speed : s.audioSpeed)) / total,
                             on: c.violet,
                             off: c.line,
                             window: c.violet.withValues(alpha: 0.14),
@@ -566,6 +655,20 @@ class _SoundScreenState extends State<SoundScreen> {
                     : 'Lo resaltado es lo que se escucha.',
             style: TextStyle(fontSize: 12, color: c.muted),
           ),
+          if (file != null && s.audioMode != AudioMode.video) ...[
+            const SizedBox(height: 10),
+            Text('Velocidad del sonido', style: TextStyle(fontSize: 13, color: c.muted)),
+            const SizedBox(height: 6),
+            PillTabs<double>(
+              items: const [(0.5, '0.5×'), (0.75, '0.75×'), (1.0, '1×'), (1.5, '1.5×'), (2.0, '2×')],
+              value: s.audioSpeed,
+              onChanged: _playing ? (_) {} : _setAudioSpeed,
+            ),
+          ],
+          if (file != null && s.audioMode == AudioMode.video && !s.isImage) ...[
+            const SizedBox(height: 4),
+            Text('El sonido del video va a la misma velocidad que el video.', style: TextStyle(fontSize: 12, color: c.muted)),
+          ],
           if (file != null) ...[
             const SizedBox(height: 8),
             Center(

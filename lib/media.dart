@@ -147,6 +147,8 @@ class EditSpec {
   String? audioSource; // m4a normalizado (archivo importado o grabación)
   double audioStart = 0;
   double audioDuration = 0;
+  /// Velocidad del sonido elegido o grabado (con el audio del video se usa [speed]).
+  double audioSpeed = 1;
   double volume = 1;
   bool loopAudio = true;
 
@@ -596,6 +598,28 @@ class Media {
     return ok ? out : null;
   }
 
+  /// Vista previa animada del sticker tal como va a quedar (recorte, contorno,
+  /// texto, borde y velocidad), más chica y liviana que el sticker de verdad.
+  /// Devuelve un WebP animado o null si no se pudo.
+  static Future<String?> renderMotionPreview(EditSpec s) async {
+    if (s.isImage) return renderPreview(s);
+    final (extraInputs, maskIndex, textIndex) = await _extras(s);
+    final dir = await workDir();
+    final out = '${dir.path}/mv_${randomId()}.webp';
+    final (graph, label) = _graph(s, fps: 12, maskIndex: maskIndex, textIndex: textIndex);
+    for (final codec in ['libwebp_anim', 'libwebp']) {
+      final ok = await _run([
+        '-y', ..._inputs(s), ...extraInputs,
+        '-filter_complex', '$graph;${label}scale=320:320[pv]',
+        '-map', '[pv]', '-an',
+        '-c:v', codec, '-lossless', '0', '-quality', '45', '-compression_level', '1',
+        '-loop', '0', out,
+      ]);
+      if (ok && await File(out).exists()) return out;
+    }
+    return null;
+  }
+
   /// Recorta [region] (relativo) de un cuadro, busca el contorno ahí adentro y
   /// devuelve un PNG del tamaño completo con el resultado en su lugar. Sirve
   /// para «Mejorar con lo marcado»: así el detector se concentra en lo que la
@@ -704,7 +728,7 @@ class Media {
         if (src == null) throw MediaException('Falta elegir o grabar el sonido.');
         args = [
           '-y', '-ss', _n(s.audioStart), '-i', src, '-vn',
-          '-af', 'volume=${_n(s.volume)}',
+          '-af', '${s.audioSpeed != 1 ? 'atempo=${_n(s.audioSpeed.clamp(0.5, 2.0))},' : ''}volume=${_n(s.volume)}',
           '-t', _n(WaLimits.maxSoundSeconds), '-c:a', 'aac', '-b:a', '96k', audio,
         ];
       }
