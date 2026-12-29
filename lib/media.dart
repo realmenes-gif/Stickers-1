@@ -716,27 +716,40 @@ class Media {
     if (s.audioMode != AudioMode.none) {
       onStep?.call('Preparando sonido…');
       audio = '${dir.path}/au_$id.m4a';
-      final List<String> args;
-      if (s.audioMode == AudioMode.video) {
-        args = [
-          '-y', '-ss', _n(s.start), '-t', _n(s.end - s.start), '-i', s.source, '-vn',
-          '-af', 'atempo=${_n(s.speed.clamp(0.5, 2.0))},volume=${_n(s.volume)}',
-          '-t', _n(WaLimits.maxSoundSeconds), '-c:a', 'aac', '-b:a', '96k', audio,
-        ];
-      } else {
-        final src = s.audioSource;
-        if (src == null) throw MediaException('Falta elegir o grabar el sonido.');
-        args = [
-          '-y', '-ss', _n(s.audioStart), '-i', src, '-vn',
-          '-af', '${s.audioSpeed != 1 ? 'atempo=${_n(s.audioSpeed.clamp(0.5, 2.0))},' : ''}volume=${_n(s.volume)}',
-          '-t', _n(WaLimits.maxSoundSeconds), '-c:a', 'aac', '-b:a', '96k', audio,
-        ];
-      }
+      final args = soundArgs(s, audio);
       if (!await _run(args)) throw MediaException('No se pudo preparar el sonido.');
       audioSeconds = await probeDuration(audio);
     }
 
     return RenderResult(webp: webp, thumb: thumb, audio: audio, bytes: bytes, seconds: s.clipSeconds, audioSeconds: audioSeconds);
+  }
+
+  /// Argumentos de FFmpeg para el sonido del sticker (el mismo para la vista
+  /// previa y para el sticker final): tramo, velocidad y volumen ya aplicados.
+  static List<String> soundArgs(EditSpec s, String out) {
+    if (s.audioMode == AudioMode.video) {
+      return [
+        '-y', '-ss', _n(s.start), '-t', _n(s.end - s.start), '-i', s.source, '-vn',
+        '-af', 'atempo=${_n(s.speed.clamp(0.5, 2.0))},volume=${_n(s.volume)}',
+        '-t', _n(WaLimits.maxSoundSeconds), '-c:a', 'aac', '-b:a', '96k', out,
+      ];
+    }
+    final src = s.audioSource;
+    if (src == null) throw MediaException('Falta elegir o grabar el sonido.');
+    return [
+      '-y', '-ss', _n(s.audioStart), '-i', src, '-vn',
+      '-af', '${s.audioSpeed != 1 ? 'atempo=${_n(s.audioSpeed.clamp(0.5, 2.0))},' : ''}volume=${_n(s.volume)}',
+      '-t', _n(WaLimits.maxSoundSeconds), '-c:a', 'aac', '-b:a', '96k', out,
+    ];
+  }
+
+  /// Sonido de la vista previa: exactamente lo que va a sonar en el sticker.
+  static Future<String?> renderSoundPreview(EditSpec s) async {
+    if (s.audioMode == AudioMode.none) return null;
+    final dir = await workDir();
+    final out = '${dir.path}/ap_${randomId()}.m4a';
+    if (!await _run(soundArgs(s, out))) return null;
+    return await File(out).exists() ? out : null;
   }
 
   /// Forma de onda de un audio (o del audio de un video): [bars] valores de 0 a 1

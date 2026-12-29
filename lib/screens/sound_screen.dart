@@ -50,6 +50,11 @@ class _SoundScreenState extends State<SoundScreen> {
   int _motionKey = 0;
   int _motionToken = 0;
 
+  // Sonido ya preparado para la vista previa (se rehace si cambia algo).
+  String? _previewAudio;
+  String? _previewKey;
+  bool _preparing = false;
+
   EditSpec get s => widget.spec;
 
   @override
@@ -268,23 +273,34 @@ class _SoundScreenState extends State<SoundScreen> {
   Future<void> _togglePreview() async {
     if (_playing) return _stopPreview();
     final (file, _) = _soundFile;
-    if (file == null) return;
+    if (file == null || _preparing) return;
+    // Se prepara el sonido tal como va a quedar en el sticker (tramo, velocidad,
+    // volumen) y se toca con el reproductor de audio: así suena igual en todos
+    // los teléfonos, también en los que el video no deja subir el volumen.
+    final key = '${s.audioMode}|${s.start}|${s.end}|${s.speed}|${s.audioSource}|${s.audioStart}|${s.audioSpeed}|${s.volume}';
+    if (_previewAudio == null || _previewKey != key) {
+      setState(() => _preparing = true);
+      final out = await Media.renderSoundPreview(s);
+      if (!mounted) return;
+      setState(() => _preparing = false);
+      if (out == null) {
+        showMessage(context, 'No se pudo leer el sonido${s.audioMode == AudioMode.video ? ' de este video' : ''}.');
+        return;
+      }
+      _previewAudio = out;
+      _previewKey = key;
+    }
     final v = _video;
-    final vol = s.volume.clamp(0.0, 1.0);
     if (v != null && v.value.isInitialized) {
+      await v.setVolume(0);
       await v.seekTo(_d(s.start));
       await v.play();
     }
-    if (s.audioMode == AudioMode.video && v != null) {
-      await v.setVolume(vol);
-    } else {
-      await _player.setVolume(vol);
-      await _player.play(DeviceFileSource(file), position: _d(s.audioStart));
-      await _player.setPlaybackRate(s.audioSpeed);
-    }
+    await _player.setVolume(1);
+    await _player.play(DeviceFileSource(_previewAudio!));
     _restartMotion();
     final secs = _soundSeconds;
-    _previewStop = Timer(_d(secs), _stopPreview);
+    _previewStop = Timer(_d(secs + 0.2), _stopPreview);
     _clock
       ..reset()
       ..start();
@@ -628,6 +644,8 @@ class _SoundScreenState extends State<SoundScreen> {
                   width: w,
                   child: _waveLoading
                       ? const Center(child: SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2)))
+                      : _wave.isEmpty
+                      ? Center(child: Text('No se pudo dibujar la onda, pero podés escucharlo abajo.', style: TextStyle(fontSize: 12, color: c.muted)))
                       : CustomPaint(
                           painter: _WavePainter(
                             wave: _wave,
@@ -673,8 +691,10 @@ class _SoundScreenState extends State<SoundScreen> {
             const SizedBox(height: 8),
             Center(
               child: OutlinedButton.icon(
-                onPressed: _recording ? null : _togglePreview,
-                icon: Icon(_playing ? Icons.stop_rounded : Icons.play_arrow_rounded),
+                onPressed: _recording || _preparing ? null : _togglePreview,
+                icon: _preparing
+                    ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                    : Icon(_playing ? Icons.stop_rounded : Icons.play_arrow_rounded),
                 label: Text(_playing ? 'Detener' : (s.isImage ? 'Escuchar' : 'Ver con el sonido')),
               ),
             ),
