@@ -13,12 +13,12 @@ const int appBuild = int.fromEnvironment('BUILD_NUMBER');
 const String appVersion = appBuild == 0 ? 'desarrollo' : '0.1.$appBuild';
 
 const _releaseBase = 'https://github.com/realmenes-gif/Stickers-1/releases';
-const _versionUrl = '$_releaseBase/download/ultima/version.json';
+const _versionUrlUltima = '$_releaseBase/download/ultima/version.json';
 const _personal = bool.fromEnvironment('PERSONAL_BUILD');
-// La versión especial (todo desbloqueado, para teléfonos sin Google como Huawei)
-// se actualiza con su propio APK, para no cambiarse a la de pruebas.
+// La versión especial de Android (app aparte, para Huawei) tiene su propia descarga.
+const _especial = '$_releaseBase/download/especial';
 const _apkUrl = _personal
-    ? '$_releaseBase/download/ultima/StickerLab-huawei.apk'
+    ? '$_especial/StickerLab-huawei.apk'
     : '$_releaseBase/download/ultima/StickerLab-android-arm64.apk';
 const _releasePage = '$_releaseBase/tag/ultima';
 
@@ -37,7 +37,9 @@ class Updates {
     if (appBuild == 0 || !(const bool.fromEnvironment('TEST_BUILD') || _personal)) return null;
     final client = HttpClient()..connectionTimeout = const Duration(seconds: 8);
     try {
-      final req = await client.getUrl(Uri.parse(_versionUrl));
+      // En iPhone la versión personal sale junto con las demás; en Android, aparte.
+      final url = _personal && Platform.isAndroid ? '$_especial/version.json' : _versionUrlUltima;
+      final req = await client.getUrl(Uri.parse(url));
       final res = await req.close();
       if (res.statusCode != 200) return null;
       final body = await res.transform(utf8.decoder).join();

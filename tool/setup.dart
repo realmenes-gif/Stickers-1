@@ -43,6 +43,23 @@ void main() {
     changed = true;
   }
 
+  // Android: identificador propio para la versión especial (app aparte).
+  final appId = Platform.environment['STICKERLAB_APP_ID'];
+  if (appId != null && appId.isNotEmpty) {
+    for (final path in ['android/app/build.gradle.kts', 'android/app/build.gradle']) {
+      final f = File(path);
+      if (!f.existsSync()) continue;
+      final s = f.readAsStringSync();
+      final updated = s.replaceAll(RegExp(r'applicationId\s*=?\s*"[^"]+"'),
+          path.endsWith('.kts') ? 'applicationId = "$appId"' : 'applicationId "$appId"');
+      if (updated != s) {
+        f.writeAsStringSync(updated);
+        stdout.writeln('✔ $path: applicationId $appId');
+        changed = true;
+      }
+    }
+  }
+
   // Android: firma fija para poder instalar cada APK nuevo encima del anterior.
   // Usa la llave solo si existe STICKERLAB_KEYSTORE (en GitHub sale del secreto).
   final kts = File('android/app/build.gradle.kts');

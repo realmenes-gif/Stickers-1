@@ -76,8 +76,11 @@ class _SoundScreenState extends State<SoundScreen> {
         if (mounted) setState(() {});
       });
     }
-    _loadWave();
-    _makeMotion();
+    // Primero la onda (rápida) y después la vista del sticker (lenta), una tras
+    // otra: en teléfonos lentos, hacerlas al mismo tiempo dejaba la onda esperando.
+    _loadWave().whenComplete(() {
+      if (mounted) _makeMotion();
+    });
   }
 
   Future<void> _makeMotion() async {
@@ -165,7 +168,7 @@ class _SoundScreenState extends State<SoundScreen> {
       _waveFor = file;
       _waveLoading = true;
     });
-    final w = await Media.waveform(file);
+    final w = await Media.waveform(file).timeout(const Duration(seconds: 25), onTimeout: () => const <double>[]);
     if (!mounted || _waveFor != file) return;
     setState(() {
       _wave = w;
