@@ -7,6 +7,8 @@ import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import com.google.android.gms.common.ConnectionResult
+import com.google.android.gms.common.GoogleApiAvailability
 import com.google.android.gms.common.api.ApiException
 import com.google.android.gms.common.moduleinstall.InstallStatusListener
 import com.google.android.gms.common.moduleinstall.ModuleInstall
@@ -14,10 +16,13 @@ import com.google.android.gms.common.moduleinstall.ModuleInstallRequest
 import com.google.android.gms.common.moduleinstall.ModuleInstallStatusUpdate
 import com.google.mlkit.common.MlKitException
 import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.segmentation.Segmentation
+import com.google.mlkit.vision.segmentation.selfie.SelfieSegmenterOptions
 import com.google.mlkit.vision.segmentation.subject.SubjectSegmentation
 import com.google.mlkit.vision.segmentation.subject.SubjectSegmenterOptions
 import java.io.File
 import java.io.FileOutputStream
+import java.nio.ByteOrder
 import java.util.concurrent.atomic.AtomicBoolean
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -87,6 +92,18 @@ class MainActivity : FlutterActivity() {
         val bitmap = BitmapFactory.decodeFile(path)
         if (bitmap == null) {
             result.error("read", "No se pudo abrir la imagen", null)
+            return
+        }
+        // Sin servicios de Google (Huawei, teléfonos sin Play Store) el detector de
+        // objetos no se puede descargar: se usa el de personas, que viene dentro
+        // de la app. Si no encuentra a nadie, la app sigue con GrabCut.
+        val gms = try {
+            GoogleApiAvailability.getInstance().isGooglePlayServicesAvailable(this)
+        } catch (e: Exception) {
+            ConnectionResult.SERVICE_MISSING
+        }
+        if (gms != ConnectionResult.SUCCESS) {
+            selfieCutout(bitmap, out, result)
             return
         }
         val options = SubjectSegmenterOptions.Builder().enableForegroundBitmap().build()
@@ -166,6 +183,55 @@ class MainActivity : FlutterActivity() {
             }
             // Si no se puede preguntar (Play services viejo), intentamos directo.
             .addOnFailureListener { segment() }
+    }
+
+    /** Recorte de personas con el modelo que viene dentro de la app (no necesita Google Play). */
+    private fun selfieCutout(bitmap: Bitmap, out: String, result: MethodChannel.Result) {
+        val options = SelfieSegmenterOptions.Builder()
+            .setDetectorMode(SelfieSegmenterOptions.SINGLE_IMAGE_MODE)
+            .enableRawSizeMask()
+            .build()
+        val segmenter = Segmentation.getClient(options)
+        segmenter.process(InputImage.fromBitmap(bitmap, 0))
+            .addOnSuccessListener { mask ->
+                Thread {
+                    try {
+                        val mw = mask.width
+                        val mh = mask.height
+                        val buf = mask.buffer
+                        buf.rewind()
+                        val conf = FloatArray(mw * mh)
+                        buf.order(ByteOrder.nativeOrder()).asFloatBuffer().get(conf)
+                        val src = if (bitmap.width == mw && bitmap.height == mh) bitmap
+                            else Bitmap.createScaledBitmap(bitmap, mw, mh, true)
+                        val px = IntArray(mw * mh)
+                        src.getPixels(px, 0, mw, 0, 0, mw, mh)
+                        var on = 0
+                        for (i in px.indices) {
+                            val a = (((conf[i] - 0.35f) / 0.3f).coerceIn(0f, 1f) * 255).toInt()
+                            if (a > 127) on++
+                            px[i] = (a shl 24) or (px[i] and 0x00FFFFFF)
+                        }
+                        segmenter.close()
+                        if (on < px.size / 100) {
+                            runOnUiThread { result.error("empty", null, null) }
+                            return@Thread
+                        }
+                        val cut = Bitmap.createBitmap(px, mw, mh, Bitmap.Config.ARGB_8888)
+                        val sized = if (mw != bitmap.width || mh != bitmap.height)
+                            Bitmap.createScaledBitmap(cut, bitmap.width, bitmap.height, true) else cut
+                        FileOutputStream(File(out)).use { sized.compress(Bitmap.CompressFormat.PNG, 100, it) }
+                        runOnUiThread { result.success(out) }
+                    } catch (e: Exception) {
+                        segmenter.close()
+                        runOnUiThread { result.error("write", e.message, null) }
+                    }
+                }.start()
+            }
+            .addOnFailureListener { e ->
+                segmenter.close()
+                result.error("failed", e.message, null)
+            }
     }
 
     private fun describe(e: Exception): String {

@@ -14,7 +14,12 @@ const String appVersion = appBuild == 0 ? 'desarrollo' : '0.1.$appBuild';
 
 const _releaseBase = 'https://github.com/realmenes-gif/Stickers-1/releases';
 const _versionUrl = '$_releaseBase/download/ultima/version.json';
-const _apkUrl = '$_releaseBase/download/ultima/StickerLab-android-arm64.apk';
+const _personal = bool.fromEnvironment('PERSONAL_BUILD');
+// La versión especial (todo desbloqueado, para teléfonos sin Google como Huawei)
+// se actualiza con su propio APK, para no cambiarse a la de pruebas.
+const _apkUrl = _personal
+    ? '$_releaseBase/download/ultima/StickerLab-huawei.apk'
+    : '$_releaseBase/download/ultima/StickerLab-android-arm64.apk';
 const _releasePage = '$_releaseBase/tag/ultima';
 
 class UpdateInfo {
@@ -29,7 +34,7 @@ class Updates {
   /// Devuelve la versión nueva si hay una más reciente que esta; si no, null.
   static Future<UpdateInfo?> check() async {
     // En la versión de la Play Store las actualizaciones las maneja la tienda.
-    if (appBuild == 0 || !const bool.fromEnvironment('TEST_BUILD')) return null;
+    if (appBuild == 0 || !(const bool.fromEnvironment('TEST_BUILD') || _personal)) return null;
     final client = HttpClient()..connectionTimeout = const Duration(seconds: 8);
     try {
       final req = await client.getUrl(Uri.parse(_versionUrl));
