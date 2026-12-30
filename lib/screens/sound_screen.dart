@@ -9,6 +9,7 @@ import 'package:record/record.dart';
 import 'package:video_player/video_player.dart';
 
 import '../media.dart';
+import '../premium.dart';
 import '../theme.dart';
 import '../widgets.dart';
 import 'export_screen.dart';
@@ -316,6 +317,64 @@ class _SoundScreenState extends State<SoundScreen> {
     });
   }
 
+  /// Revisa paso por paso el camino del sonido y muestra el resultado, para
+  /// sacarle captura cuando en algún teléfono no suena.
+  Future<void> _diagnose() async {
+    final lines = <String>[];
+    void add(String l) => lines.add(l);
+    showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => const AlertDialog(content: Row(children: [CircularProgressIndicator(), SizedBox(width: 16), Text('Revisando el sonido…')])),
+    );
+    try {
+      add('Teléfono: ${Platform.operatingSystemVersion}');
+      add('Modo: ${s.audioMode.name}  vol ${s.volume}  vel ${s.speed}/${s.audioSpeed}');
+      final (file, secs) = _soundFile;
+      add('1. Fuente: ${file == null ? 'ninguna' : '${File(file).existsSync() ? 'existe' : 'NO EXISTE'}, $secs s'}');
+      if (file != null) {
+        add('   ${await Media.audioInfo(file)}');
+        add('   volumen: ${await Media.volumeReport(file)}');
+      }
+      final prev = await Media.renderSoundPreview(s);
+      add('2. Sonido del sticker: ${prev == null ? 'NO SE PUDO HACER' : 'ok'}');
+      if (prev != null) {
+        add('   ${await Media.audioInfo(prev)}');
+        add('   volumen: ${await Media.volumeReport(prev)}');
+        final dir = await Media.workDir();
+        final wa = await Media.makeWhatsAppSound(prev, dir.path, 'diag');
+        add('3. Sonido para WhatsApp: ${wa ?? 'NO SE PUDO HACER'}');
+        if (wa != null) {
+          add('   ${await Media.audioInfo('${dir.path}/$wa')}');
+          add('   volumen: ${await Media.volumeReport('${dir.path}/$wa')}');
+        }
+        final p = AudioPlayer();
+        try {
+          await p.setVolume(1);
+          await p.play(DeviceFileSource(prev));
+          await Future<void>.delayed(const Duration(milliseconds: 1500));
+          add('4. Reproductor: ${p.state.name}, va en ${(await p.getCurrentPosition())?.inMilliseconds} ms');
+        } catch (e) {
+          add('4. Reproductor: error $e');
+        } finally {
+          await p.dispose();
+        }
+      }
+    } catch (e) {
+      add('Error: $e');
+    }
+    if (!mounted) return;
+    Navigator.of(context).pop();
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Revisión del sonido'),
+        content: SingleChildScrollView(child: SelectableText(lines.join('\n'), style: const TextStyle(fontSize: 12))),
+        actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cerrar'))],
+      ),
+    );
+  }
+
   Future<void> _stopPreview() async {
     _previewStop?.cancel();
     _headTimer?.cancel();
@@ -357,7 +416,17 @@ class _SoundScreenState extends State<SoundScreen> {
     ];
 
     return Scaffold(
-      appBar: AppBar(title: const StepTitle('Agregar sonido', 'Paso 2 de 3')),
+      appBar: AppBar(
+        title: const StepTitle('Agregar sonido', 'Paso 2 de 3'),
+        actions: [
+          if (Premium.personalBuild || Premium.testBuild)
+            IconButton(
+              tooltip: 'Revisar el sonido',
+              icon: const Icon(Icons.troubleshoot_rounded),
+              onPressed: _diagnose,
+            ),
+        ],
+      ),
       body: SafeArea(
         child: Column(
           children: [

@@ -818,6 +818,28 @@ class Media {
     return null;
   }
 
+  /// Diagnóstico: volumen medio (dB) del audio de un archivo, o el error de FFmpeg.
+  static Future<String> volumeReport(String path) async {
+    final session = await FFmpegKit.executeWithArguments(['-hide_banner', '-i', path, '-vn', '-af', 'volumedetect', '-f', 'null', '-']);
+    final out = await session.getOutput() ?? '';
+    final rc = await session.getReturnCode();
+    final mean = RegExp(r'mean_volume: (-?[\d.]+) dB').firstMatch(out)?.group(1);
+    final maxV = RegExp(r'max_volume: (-?[\d.]+) dB').firstMatch(out)?.group(1);
+    if (mean != null) return 'medio $mean dB, máximo $maxV dB';
+    final tail = out.trim().split('\n').where((l) => l.trim().isNotEmpty).toList();
+    return 'sin audio (código ${rc?.getValue()}): ${tail.isEmpty ? '' : tail.sublist(max(0, tail.length - 3)).join(' | ')}';
+  }
+
+  /// Diagnóstico: códec, canales y duración de un archivo de audio.
+  static Future<String> audioInfo(String path) async {
+    final s = await FFprobeKit.getMediaInformation(path);
+    final mi = s.getMediaInformation();
+    if (mi == null) return 'no se pudo leer';
+    final st = (mi.getStreams()).where((e) => e.getType() == 'audio').toList();
+    final a = st.isEmpty ? 'sin pista de audio' : '${st.first.getCodec()} ${st.first.getSampleRate()} Hz ${st.first.getChannelLayout()}';
+    return '$a, ${mi.getDuration()} s, ${await File(path).length()} bytes';
+  }
+
   /// true si el archivo es un WebP animado (tiene el bloque ANIM al principio).
   static Future<bool> isAnimatedWebp(String path) async {
     final f = File(path);
