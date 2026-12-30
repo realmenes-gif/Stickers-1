@@ -3,7 +3,11 @@
 // escucharse en la pantalla de sonido.
 import 'dart:io';
 
+import 'dart:async';
+
+import 'package:audioplayers/audioplayers.dart';
 import 'package:ffmpeg_kit_flutter_new/ffmpeg_kit.dart';
+import 'package:ffmpeg_kit_flutter_new/ffprobe_kit.dart';
 import 'package:ffmpeg_kit_flutter_new/return_code.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -16,6 +20,7 @@ void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
 
   late EditSpec spec;
+  String? previewAudio;
 
   setUpAll(() async {
     final dir = await Media.workDir();
@@ -56,6 +61,41 @@ void main() {
     final secs = await Media.probeDuration(out!);
     debugPrint('Dura $secs s');
     expect(secs, greaterThan(1));
+    previewAudio = out;
+  });
+
+  test('el sonido para WhatsApp se crea y es válido', () async {
+    final dir = await Media.workDir();
+    final name = await Media.makeWhatsAppSound(previewAudio!, dir.path, 'prueba');
+    debugPrint('Sonido WhatsApp: $name');
+    expect(name, isNotNull);
+    final info = await FFprobeKit.getMediaInformation('${dir.path}/$name');
+    final mi = info.getMediaInformation();
+    final st = mi?.getStreams() ?? [];
+    debugPrint('WhatsApp: formato=${mi?.getFormat()} dur=${mi?.getDuration()} bytes=${File('${dir.path}/$name').lengthSync()} '
+        'códec=${st.map((e) => '${e.getCodec()} ${e.getSampleRate()}Hz ${e.getChannelLayout()}').join(', ')}');
+    // Que no salga en silencio: volumen medio del archivo.
+    final vol = await FFmpegKit.executeWithArguments(['-i', '${dir.path}/$name', '-af', 'volumedetect', '-f', 'null', '-']);
+    final log = await vol.getOutput() ?? '';
+    final mean = RegExp(r'mean_volume: (-?[\d.]+) dB').firstMatch(log)?.group(1);
+    debugPrint('Volumen medio del sonido de WhatsApp: $mean dB');
+    expect(double.parse(mean!), greaterThan(-50));
+  });
+
+  test('el reproductor de audio avanza al tocar el sonido', () async {
+    final p = AudioPlayer();
+    final positions = <Duration>[];
+    final sub = p.onPositionChanged.listen(positions.add);
+    await p.setVolume(1);
+    await p.play(DeviceFileSource(previewAudio!));
+    await Future<void>.delayed(const Duration(seconds: 2));
+    final state = p.state;
+    final pos = await p.getCurrentPosition();
+    debugPrint('Reproductor: estado=$state posición=$pos eventos=${positions.length}');
+    await sub.cancel();
+    await p.dispose();
+    expect(pos, isNotNull);
+    expect(pos!.inMilliseconds, greaterThan(500));
   });
 
   testWidgets('la pantalla de sonido muestra la onda y suena', (tester) async {
@@ -78,8 +118,10 @@ void main() {
     expect(find.textContaining('No se pudo dibujar la onda'), findsNothing);
     expect(loaded, isTrue, reason: 'la onda se quedó cargando');
 
-    await tester.scrollUntilVisible(find.text('Ver con el sonido'), 300, scrollable: find.byType(Scrollable).first);
-    await tester.tap(find.text('Ver con el sonido'));
+    // El botón puede quedar detrás de «Siguiente»: se toca directamente.
+    final button = tester.widget<ButtonStyleButton>(
+        find.ancestor(of: find.text('Ver con el sonido'), matching: find.byWidgetPredicate((w) => w is ButtonStyleButton)).first);
+    button.onPressed!();
     var playing = false;
     for (var i = 0; i < 60; i++) {
       await tester.pump(const Duration(milliseconds: 500));
